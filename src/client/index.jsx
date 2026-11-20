@@ -22,7 +22,7 @@ function loadPanelPrefs() {
 
 const CSS = `
 /* 设计令牌直连 runtime：0.2.0 起 fill-elevated / fill-subtle / fill-secondary /
-   label-inverted / state-warning-primary 这五个 alias 已不存在（0.2.2-rc.3 令牌表
+   label-inverted / state-warning-primary 这五个 alias 已不存在（0.2.2-rc.5 令牌表
    复核仍然没有），一律改用 bg-layer-1 / bg-layer-2 / label-primary-foreground /
    state-warn-primary。3.7.12 及更早版本靠一段 :where(:root) 重映射兜底，3.7.13
    直接在引用处写新名——少一层间接，也不再把旧名重新注入全局命名空间。 */
@@ -3236,8 +3236,9 @@ function installSidebarSessionMenuAug(ctx) {
   const contextMenuSvc = () => {
     try { return ctx && typeof ctx.get === 'function' ? ctx.get('contextMenus') : null } catch (e) { return null }
   }
-  // 移动会话的子菜单要工作区清单。0.2.2-rc.3 的 registry 给每条贡献的 resolve 定了
-  // 预算（Config.resolutionTimeoutMs 默认 1000ms）：超时按失败处理，菜单项会直接
+  // 移动会话的子菜单要工作区清单。0.2.2-rc.3 起的 registry 给每条贡献的 resolve 定了
+  // 预算（Config.resolutionTimeoutMs 默认 1000ms；rc.5 复核同一份 client 产物，
+  // 预算未变）：超时按失败处理，菜单项会直接
   // 消失并弹一条失败提示。所以 resolve 一律**同步**只读缓存，绝不在里面等网络：
   // 缓存空就返回一个 disabled 项，同时在后台预热，下次打开菜单即可用。
   // 收藏状态搭同一份快照：/archived-sessions/sessions 的每一项已由 host 注解
@@ -3295,7 +3296,8 @@ function installSidebarSessionMenuAug(ctx) {
     if (Date.now() - menuSnapshot.at < MENU_SNAPSHOT_TTL) return
     refreshMenuSnapshot().catch(() => {})
   }
-  // 0.2.2-rc.3 的 registry 对同 (target, id) 的重复注册**直接抛错**，所以本函数
+  // 0.2.2-rc.3 起的 registry 对同 (target, id) 的重复注册**直接抛错**（rc.5 未变），
+  // 所以本函数
   // 只能成功进入一次：一次性置位把这个入口变成幂等的（install 自身还有
   // sidebarMenuAugInstalled 兜底，插件卸载时 ctx.effect 会跑注销函数）。
   let dataMenusRegistered = false

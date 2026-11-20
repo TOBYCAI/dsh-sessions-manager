@@ -279,7 +279,7 @@ export function apply(ctx) {
 
   // —— 0.2.2+ 官方持久投影缓存（3.8.1 底座换轨）——————————————————————————
   // 上面的 projectionTitleOf 只覆盖**已实例化**的 live 会话；历史会话（冷会话）
-  // 以前只能等 readTitleSnapshots 把整本日志解码（issue #8）。0.2.2-rc.3 默认
+  // 以前只能等 readTitleSnapshots 把整本日志解码（issue #8）。0.2.2-rc.3 起默认
   // 挂载的 sessionProjectionCache 补上了这一层：cachedSnapshot(header, keys)
   // 只读 header、零 I/O，冷会话也能直接拿到标题与 sessionListMetadata.blank。
   //

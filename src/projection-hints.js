@@ -1,7 +1,8 @@
 // 官方持久投影缓存（`ctx.sessionProjectionCache`）的读取助手 —— 3.8.1 底座换轨。
 //
-// 背景：0.2.2-rc.3 的 dsh-base 默认挂载 `dsh-session-projection-cache`
-// （`writeEveryEvents: 200` / `writeIntervalMs: 5000`）。它给出一层**只读 header、
+// 背景：0.2.2-rc.3 起 dsh-base 默认挂载 `dsh-session-projection-cache`
+// （`writeEveryEvents: 200` / `writeIntervalMs: 5000`；rc.4 / rc.5 复核仍挂在
+// 同一行、配置逐字未变）。它给出一层**只读 header、
 // 零 I/O** 的冷读面：未实例化的历史会话也能直接看到 `title` 与
 // `sessionListMetadata`（`blank` / `lastPromptAt`），不必让 runtime 把整本日志
 // 解码一遍（`readTitleSnapshots` 的老路径，issue #8 的 90s CPU 就是这么来的）。

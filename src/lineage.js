@@ -43,7 +43,8 @@ const LIFECYCLE_EVENT_TYPES = new Set([
   'permission/preset',
   'sandbox/mode',
   'approval/policy',
-  // 0.2.2 起新增的状态/配置事件（0.2.2-rc.3 的 KNOWN_SESSION_EVENT_TYPES 复核）：
+  // 0.2.2 起新增的状态/配置事件（0.2.2-rc.5 的 KNOWN_SESSION_EVENT_TYPES 复核，
+  // 与 rc.3 逐条一致：rc.4 只动 llm / llm-deepseek / LiveShare，rc.5 只动网页搜索）：
   // 预设选择、模型选择、计划模式、团队模式、工作目录切换等，全部只记录「设置」。
   // 放行它们不影响有内容的会话——本判定要求「所有事件都是噪声」才算空白，
   // 只要有一条 user/assistant/tool 事件就照旧判为非空。

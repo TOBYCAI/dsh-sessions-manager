@@ -239,6 +239,7 @@ DSH Desktop 和 `dsh web` 都能用，同一套 host + client。macOS / Windows 
 
 | Runtime | 状态 | 这版做了什么 |
 |---|---|---|
+| `0.2.2-rc.5` / `rc.4` | 已实测 | 上游这两版只动模型异常响应处理、服务端搜索默认值和 LiveShare 修复，会话格式、投影缓存、`contextMenus`、设计令牌逐字未变，插件行为不用改。这版把 88 个运行时包的源码逐包比对了一遍：实质改动只在 5 个包（`dsh-base` 的组合默认值、`dsh-tool-web`、`dsh-tool-cordis` 的 web API 文档、`dsh-tmux-context`、`dsh-experimental-liveshare`），没有一个碰会话面。代码里每处版本假设也复核了：冷标题仍读官方持久投影缓存，空白判定的事件白名单与官方 `KNOWN_SESSION_EVENT_TYPES` 逐条一致，菜单解析的 1 秒预算和重复注册抛错都还在 |
 | `0.2.2-rc.3` | 已实测 | 左导航图标走官方 `settings.section.icon` 槽；菜单解析改同步 + 快照预热（rc.3 给异步 `resolve` 的预算是 1 秒）；同 id 重复注册会抛错，加了守卫；设计令牌换成现行名；空白判定补上 0.2.2 的状态类事件；冷标题读官方持久投影缓存（`sessionProjectionCache`，零 I/O），并用它的 `blank` 做单向预筛，侧栏空白行与上游对齐为「只藏非当前会话」 |
 | `0.2.2-rc.1` | 已实测 | 会话菜单改官方 `contextMenus` 数据注册；删除同步写原生归档；`inject` 只留真实存在的包 |
 | `0.2.1-rc.2` | 已实测 | 会话格式仍 v4；persistence 改成 cordis 插件形态（两种形态都能挂）；侧栏行包了 wrapper，折叠计数改用 `sessionCount` 校准；空分组容器变成无 role 的 `groupSection` |
