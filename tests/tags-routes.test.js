@@ -22,9 +22,10 @@ async function boot(opts = {}) {
   await mkdir(trashDir, { recursive: true })
 
   const ids = opts.ids || ['s1', 's2']
-  const sessionsDir = join(root, 'logs')
+  // 句柄时代磁盘布局：root / 工作区键 / 会话 id 段 / 通用日志名。
+  const { projectKeyFor, encodeSegmentFor } = await import('../src/handle-era-paths.js')
   const headerOf = (id) => ({ id, cwd: root, createdAt: 1 })
-  const logPath = (id) => join(sessionsDir, `${id}.jsonl.zstd`)
+  const logPath = (id) => join(root, projectKeyFor(root), encodeSegmentFor(id), 'session.jsonl.zstd')
   for (const id of ids) {
     await mkdir(dirname(logPath(id)), { recursive: true })
     await writeFile(logPath(id), 'x'.repeat(10))
@@ -34,9 +35,10 @@ async function boot(opts = {}) {
     workspaceRegistry: { list: () => [], state: { archivedSessionIds: [] }, archiveSession: async () => {} },
     // list 读磁盘现状（同 host.test.js）：purge 的 unlink 必须真实反映到列表。
     sessionPersistence: {
+      root,
       list: async () => ids.filter((id) => existsSync(logPath(id))).map(headerOf),
       locate: (h) => ({ path: logPath(h.id) }),
-      readFrom: async (id) => ({ meta: headerOf(id), events: [] }),
+      open: async (id) => ({ header: headerOf(id), async read() { return [] }, async close() {} }),
     },
     sessionQuery: {
       readTitleSnapshots: async (reqIds) => reqIds.map((id) => ({

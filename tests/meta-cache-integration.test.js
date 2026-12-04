@@ -20,9 +20,10 @@ function buildCtx(routesMap) {
   return {
     workspaceRegistry: { list: () => [], state: { archivedSessionIds: [] }, archiveSession: async () => {} },
     sessionPersistence: {
+      root,
       list: async () => [header],
       locate: () => ({ path: sessionPath }),
-      readFrom: async () => ({ meta: header, events: [] }),
+      open: async () => ({ header, async read() { return [] }, async close() {} }),
     },
     sessionQuery: {
       readTitleSnapshot: async () => ({ session: header, title: { title: 'Cached session' } }),
@@ -46,7 +47,8 @@ before(async () => {
   await mkdir(process.env.DSH_SESSIONS_MANAGER_TRASH_DIR, { recursive: true })
   const { apply } = await import(`../src/index.js?cache=${Date.now()}`)
   routes = new Map()
-  sessionPath = join(root, 'cache-1', 'session.jsonl.zstd')
+  const { projectKeyFor, encodeSegmentFor } = await import('../src/handle-era-paths.js')
+  sessionPath = join(root, projectKeyFor(root), encodeSegmentFor('cache-1'), 'session.jsonl.zstd')
   await mkdir(dirname(sessionPath), { recursive: true })
   await writeFile(sessionPath, 'x')
   projectedIds = []

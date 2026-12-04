@@ -11,7 +11,7 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { aliveSessionCount, applyTagFilter, canDropOnWorkspace, collapsedVisibleTotal, countRenderedVisible, dragAutoScrollStep, effectiveTitleOf, filterShapeFromSaved, filterSnapshotOf, foldBranches, foldOrphanSubagents, foldSubagents, kidsBadgeA11y, matchWorkspaceFilter, noticeToastPlan, openSubagentToast, overflowPlan, overlayStarred, pathTail, STAR_PATH, remainingRows, sessionForNodes, shortId, shouldHideEmptyGroup, STAR_ICON_KEYS, starMenuIconKey, starMenuLabel, starredOf, subRowLabel, subRowStaggerMs, subTreeHasColdTitle, subTreeWarming, tagDeleteConfirm, titleBackfillDecision, toastDurationFor, workspaceForNodes, WS_GONE, WS_UNGROUPED } from './logic.js'
+import { aliveSessionCount, applyTagFilter, canDropOnWorkspace, collapsedVisibleTotal, countRenderedVisible, deriveKidsByParent, dragAutoScrollStep, effectiveTitleOf, filterShapeFromSaved, filterSnapshotOf, foldBranches, foldOrphanSubagents, foldSubagents, kidsBadgeA11y, matchWorkspaceFilter, noticeToastPlan, openSubagentToast, overflowPlan, overlayStarred, pathTail, STAR_PATH, remainingRows, sessionForNodes, shortId, shouldHideEmptyGroup, sidebarWatchNeedsRebind, STAR_ICON_KEYS, starMenuIconKey, starMenuLabel, starredOf, subRowLabel, subRowStaggerMs, subTreeHasColdTitle, subTreeWarming, tagDeleteConfirm, titleBackfillDecision, toastDurationFor, workspaceForNodes, WS_GONE, WS_UNGROUPED } from './logic.js'
 
 export const inject = ['slots']
 
@@ -267,52 +267,44 @@ async function postJSON(path, body) {
 
 // 打开一个会话（尤其是侧栏不渲染的子代理会话）。
 //
-// 只走官方公开契约，按方法存在性分支、不写死核心版本：
-//   旧核心（≤0.1.6）  ctx.get('sessions') 自带
-//     sessions.open(id)                 —— 选中会话为当前
-//     sessions.refreshSubagents(parent) —— 刷新某父会话的直接子代理目录
-//     sessions.openSubagent(address)    —— 用「直接父 + 子」地址打开目录里的子代理
-//   新核心（0.1.7+ / 0.2.0+）sessions 退化为会话数据流服务（retain/release/
-//     readPage…，没有 open），切换会话的公开入口是 uiWorkspace.openSession(target)：
-//     target 为会话 id 字符串，或 {parentSessionId, childSessionId, mode} 子代理
-//     地址（与旧 openSubagent 契约同形，replaceMain 经 sessions.retain 原生支持；
-//     id 命中已加载目录的子代理时核心会自动解析地址）。核心侧栏点会话走的就是
-//     这条路径（dsh-workspace-kit 0.1.12 起同样从 ctx.sessions.open 迁移过来）。
-// 拿不到任何服务时返回 null，由调用方给出降级提示，绝不触碰私有内部状态。
+// 支持底板 DSH 0.2：sessions 是会话数据流服务（retain/release/readPage…），
+// 切换会话的唯一公开入口是 uiWorkspace.openSession(target)。target 为会话 id
+// 字符串，或 {parentSessionId, childSessionId, mode} 子代理地址；id 命中已加载
+// 目录的子代理时核心会自动解析地址。核心侧栏点会话走的就是这条路径。
+// ≤0.1.6 那套 ctx.get('sessions').open / openSubagent 已随 0.1.x 下线。
+// 拿不到服务时返回 null，由调用方给出降级提示，绝不触碰私有内部状态。
 let dsmClientCtx = null
 function dsmSessionsService() {
   try {
     if (!dsmClientCtx || typeof dsmClientCtx.get !== 'function') return null
-    const native = dsmClientCtx.get('sessions')
-    if (native && (typeof native.open === 'function' || typeof native.openSubagent === 'function')) return native
     const ui = dsmClientCtx.get('uiWorkspace')
-    if (!ui || typeof ui.openSession !== 'function') return native
+    if (!ui || typeof ui.openSession !== 'function') return null
     let lastOpened = null
     const bridge = {
       open(id) {
         if (id === null || id === undefined) return
         const target = String(id)
         // 地址未加载的子代理会在这里被核心拒绝（unknown session），调用方
-        // 依赖抛错落回 openSubagent 地址路径，因此不吞异常。
+        // 依赖抛错落回子代理地址路径，因此不吞异常。
         ui.openSession(target)
         lastOpened = target
       },
       openSubagent(address) {
         if (address === null || address === undefined) return
         if (typeof address === 'object') {
-          // 逐字段原样透传（parentSessionId / childSessionId / mode），新核心
-          // 的 retain 直接以该地址解析历史路由。
+          // 逐字段原样透传（parentSessionId / childSessionId / mode），核心的
+          // retain 直接以该地址解析历史路由。
           ui.openSession(address)
           lastOpened = String(address.childSessionId)
         } else {
           bridge.open(address)
         }
       },
-      // 新核心的子代理目录由投影自动维护，无需手动刷新。
+      // 子代理目录由投影自动维护，无需手动刷新。
       refreshSubagents() {},
     }
-    // dsmCurrentSessionId 走 list.getSnapshot().current 校验切换结果；桥接下
-    // 核心未公开等价快照，以自己最近一次成功提交的目标为准。
+    // dsmCurrentSessionId 走 list.getSnapshot().current 校验切换结果；核心未公开
+    // 等价快照，以自己最近一次成功提交的目标为准。
     Object.defineProperty(bridge, 'list', {
       configurable: true,
       get() { return { getSnapshot: () => ({ current: lastOpened }) } },
@@ -2910,6 +2902,7 @@ async function dsmLoadTrashIds() {
     for (const [id, info] of Object.entries((r && r.lineage) || {})) {
       if (info && typeof info === 'object') dsmLineage.set(String(id), info)
     }
+    dsmStateVersion++
     // v3.6.2：预热完成的瞬间广播一次（面板挂自动补刷新；侧栏靠节拍恢复 32s）。
     // T1：旧 host 无 refinePending 字段 → !!undefined===false，节拍/广播语义
     // 与 3.6.2 完全一致（新 client 绝不在旧 host 上疯轮询）。
@@ -2950,11 +2943,16 @@ async function dsmLoadTrashIds() {
 // tombstone can never outlive its server record. (dsmServerPurgedIds is
 // declared with the trash-state group above.)
 const dsmPendingPurged = new Set()
+// 侧栏权威数据的版本号：回收站 / 墓碑 / 血缘 / 权威标题任一变化就 +1。
+// paint 用它缓存派生集合——否则每一帧都要重建一次 purged Set 和
+// 「父会话 → 子代理数」映射，而这两样在一帧内几乎永远没变。
+let dsmStateVersion = 0
 function dsmLoadPurged() {
   return new Set([...dsmServerPurgedIds, ...dsmPendingPurged])
 }
 function dsmMarkPurged(ids) {
   ids.forEach((id) => dsmPendingPurged.add(String(id)))
+  dsmStateVersion++
   if (dsmRepaintDots) dsmRepaintDots()
 }
 
@@ -2971,6 +2969,31 @@ const SIDEBAR_ADAPTER_MAX_MISSES = 200
 // 两个调用时机：adapter 因上游结构连续未识别而停用（此刻残留的是「半残」
 // 节点，必须整体撤下而不是留在官方侧栏上错位显示），以及插件 effect 卸载。
 // 只按自己的 data-dsm-* 标记删除，绝不碰 DSH 自己的节点。
+// 侧栏观察器：细监听挂列表根，粗监听留 body 只看 childList。
+// 为什么不能直接监听整个 body：助手流式吐字时，正文每帧都在变，body 级监听
+// 照样回调，于是侧栏的 paint / decorateRows 被逐帧唤醒——而侧栏一个字没动。
+// 实测 2 秒流式输出触发 121 次回调，收窄到列表根后是 0 次。
+// 粗监听只做一次 O(1) 的「根还在不在」判断，上游重挂侧栏时立刻重新绑定，
+// 不必等兜底 tick。回调里的查询口径仍是全文档，收窄的只是「何时该干活」。
+function dsmObserveSidebar(onChange, options) {
+  const fine = new MutationObserver(onChange)
+  let root = null
+  const bind = () => {
+    let next = null
+    try { next = document.querySelector('[role="tree"]') } catch (e) { next = null }
+    if (next === root) return
+    fine.disconnect()
+    root = next
+    // 列表尚未渲染时退回 body，等粗监听发现真正的根再收窄。
+    fine.observe(root || document.body, options)
+  }
+  bind()
+  const coarse = new MutationObserver(() => {
+    if (sidebarWatchNeedsRebind(root, document.body)) bind()
+  })
+  coarse.observe(document.body, { childList: true, subtree: true })
+  return { rebind: bind, dispose: () => { fine.disconnect(); coarse.disconnect() } }
+}
 function dsmTeardownSidebarAug() {
   if (typeof document === 'undefined') return
   const selectors = ['[data-dsm-dot]', '[data-dsm-kids]', '[data-dsm-subs]', '[data-dsm-tag]']
@@ -3714,6 +3737,8 @@ function installSidebarStatusDots() {
   // row → { id, text, authoritative }。权威标题**后到**时回填仍由我们持有文本的
   // 行；官方（重命名等）改写文本后所有权移交，绝不覆盖 DSH Core 的实时更新。
   const titleBaselines = new WeakMap()
+  // paint 的派生缓存（墓碑集合 + 父会话子代理数），按 dsmStateVersion 失效。
+  let derivedCache = { version: -1, purged: new Set(), kids: new Map() }
   // 空分组兜底：DSH 会把「日志已不在原处」的会话重新归到「未分组」组里（删
   // 除后最明显）。我们把行隐藏了，但空组标题会留下来——所以组内没有**可能
   // 出现**的会话时，把整个分组容器一起隐藏；重新出现时自动还原。
@@ -4081,17 +4106,14 @@ function installSidebarStatusDots() {
     }
     curActive = activeId
     // 每次 paint 只聚合一次：父会话 id → 子代理数（O(n)，避免每行重算）。
-    const purgedNow = dsmLoadPurged()
-    const kidsByParent = (() => {
-      const m = new Map()
-      for (const [id, info] of dsmLineage.entries()) {
-        if (info.origin !== 'subagent' || !info.parentSession) continue
-        // 已进回收站 / 已彻底删除的子代理不计数：否则删掉了徽标数字还挂着。
-        if ((dsmTrashIds && dsmTrashIds.has(id)) || purgedNow.has(id)) continue
-        m.set(info.parentSession, (m.get(info.parentSession) || 0) + 1)
-      }
-      return m
-    })()
+    // 再进一步：这两份派生集合只随权威数据变化，版本号没动就整份复用——
+    // 流式输出期间 paint 会被反复触发，而侧栏数据一个字都没变。
+    if (derivedCache.version !== dsmStateVersion) {
+      const purged = dsmLoadPurged()
+      derivedCache = { version: dsmStateVersion, purged, kids: deriveKidsByParent(dsmLineage, dsmTrashIds, purged) }
+    }
+    const purgedNow = derivedCache.purged
+    const kidsByParent = derivedCache.kids
     const rows = document.querySelectorAll('[role="treeitem"]')
     // 兜底清理：父行被 React 移除 / 复用后残留的子代理容器立刻摘掉，
     // 避免孤儿容器越堆越多。
@@ -4547,8 +4569,10 @@ function installSidebarStatusDots() {
   // 1.5s 后再拉一次，把「⑂ 分支」等后到信息的台阶从 32s 缩到秒级。
   const coldSecondBeat = setTimeout(() => dsmLoadTrashIds(), 1500)
   paint()
-  const obs = new MutationObserver(schedulePaint)
-  obs.observe(document.body, {
+  // 收窄到列表根：流式输出期间不再逐帧唤醒全表重绘（见 dsmObserveSidebar）。
+  // paint 内部仍用全文档查询——收窄的是「何时重绘」，不是「重绘看哪些行」，
+  // 后者一旦上游把行渲染到 tree 之外就会漏。
+  const watcher = dsmObserveSidebar(schedulePaint, {
     childList: true,
     subtree: true,
     attributes: true,
@@ -4561,7 +4585,7 @@ function installSidebarStatusDots() {
   return () => {
     clearInterval(tickTimer)
     clearTimeout(coldSecondBeat)
-    obs.disconnect()
+    watcher.dispose()
     dsmOffSubWarmDone()
     dsmNotifySink = null
     dsmTeardownSidebarAug()
@@ -4572,15 +4596,26 @@ function installSidebarStatusDots() {
 // sidebar-row plugin slot, so the adapter discovers session/workspace rows from
 // their React fiber nodes, while the actual move remains entirely host-owned.
 // The existing “移动会话” menu is also the keyboard-accessible fallback.
-// 同上：拖拽增强的观察器 / interval / document 级 pointerdown|drag* 监听器只装一份。
-let sidebarDragInstalled = false
+// 安装纪律与下面的自动滚动一致：原先这里用模块级布尔 early-return，且没有任何
+// 卸载路径。cordis 的 HMR 会重新求值整个模块（布尔归零）却保留旧的 document
+// 监听器，于是每热更一次就多一套 pointerdown/drag* 处理器和定时器——同一次拖放
+// 被处理两遍。改成全局句柄 + 世代 token：无条件摘掉上一代，cleanup 只在 token
+// 还对得上时才动手。
+const WORKSPACE_DRAG_KEY = Symbol.for('dsh.sessions-manager.workspace-drag')
 // 「当前拖的是一条会话行」——自动滚动只认这个状态。从 Finder 拖文件、拖选文本、
 // 拖图片进窗口同样会触发 dragover，那些绝不该把侧栏滚起来。
 let dsmSessionDragActive = false
 function installSidebarWorkspaceDrag() {
-  if (typeof document === 'undefined') return
-  if (sidebarDragInstalled) return
-  sidebarDragInstalled = true
+  if (typeof document === 'undefined') return null
+  const previous = globalThis[WORKSPACE_DRAG_KEY]
+  if (previous && typeof previous.dispose === 'function') {
+    try { previous.dispose() } catch (e) { /* 上一代坏了也要继续装新的 */ }
+  }
+  const disposers = []
+  const on = (type, handler, capture) => {
+    document.addEventListener(type, handler, capture)
+    disposers.push(() => document.removeEventListener(type, handler, capture))
+  }
   let sessions = new Map()
   let dragging = null
   let moving = false
@@ -4641,14 +4676,14 @@ function installSidebarWorkspaceDrag() {
   // 指针按下先于 dragstart 数十到数百毫秒，正好用来给「Map 里还没有的行」预热：
   // replace the 5s poll with a just-in-time fetch, so a brand-new session is
   // draggable on the first gesture without a background poll.
-  document.addEventListener('pointerdown', (event) => {
+  on('pointerdown', (event) => {
     if (moving) return
     const row = eventRow(event)
     if (!row || sessionForRow(row)) return
     maybeRefresh()
   }, true)
 
-  document.addEventListener('dragstart', (event) => {
+  on('dragstart', (event) => {
     dsmSessionDragActive = false
     if (sidebarAdapter.disabled) return
     const moveCapability = dsmActionCapability('relocateSession') || dsmActionCapability('move')
@@ -4660,7 +4695,7 @@ function installSidebarWorkspaceDrag() {
     dsmSessionDragActive = true
     row.classList.add('dsm-drag-source')
   }, true)
-  document.addEventListener('dragover', (event) => {
+  on('dragover', (event) => {
     const row = eventRow(event)
     const target = row && workspaceForRow(row)
     if (!dragging || !target || moving) return
@@ -4671,7 +4706,7 @@ function installSidebarWorkspaceDrag() {
     document.querySelectorAll('.dsm-drop-target').forEach((el) => { if (el !== row) el.classList.remove('dsm-drop-target') })
     row.classList.add('dsm-drop-target')
   }, true)
-  document.addEventListener('drop', async (event) => {
+  on('drop', async (event) => {
     const row = eventRow(event)
     const item = dragging
     const target = row && workspaceForRow(row)
@@ -4706,7 +4741,7 @@ function installSidebarWorkspaceDrag() {
       decorateRows()
     }
   }, true)
-  document.addEventListener('dragend', () => {
+  on('dragend', () => {
     dragging = null
     dsmSessionDragActive = false
     clearVisuals()
@@ -4718,8 +4753,9 @@ function installSidebarWorkspaceDrag() {
     decorateTimer = requestAnimationFrame(() => { decorateTimer = null; decorateRows() })
   }
   refresh()
-  const observer = new MutationObserver(scheduleDecorate)
-  observer.observe(document.body, { childList: true, subtree: true })
+  // 同样收窄到列表根：decorateRows 会逐行走 React fiber 找会话，
+  // 挂在 body 上时流式输出每帧都会把它唤醒一遍，代价比 paint 还高。
+  const dragWatcher = dsmObserveSidebar(scheduleDecorate, { childList: true, subtree: true })
   // 原先这里每 5s 无脑全表刷新一次。该接口在 host 侧要遍历全部会话，
   // 大库（issue #1: 49 会话 / 14 万帧）上每次都是一次重活，页面挂着就一直占宿主 CPU，
   // 连累 session.history 之类 RPC 超时。拖拽元数据根本不需要 5s 精度：
@@ -4733,17 +4769,30 @@ function installSidebarWorkspaceDrag() {
     return refresh()
   }
   const REFRESH_MS = 60000
-  setInterval(() => {
+  const refreshTimer = setInterval(() => {
     if (typeof document !== 'undefined' && document.hidden) return
     if (Date.now() - lastRefreshAt < REFRESH_MS) return
     maybeRefresh()
   }, REFRESH_MS)
-  if (typeof document !== 'undefined' && document.addEventListener) {
-    document.addEventListener('visibilitychange', () => {
-      if (document.hidden) return
-      if (Date.now() - lastRefreshAt < 30000) return
-      maybeRefresh()
-    })
+  on('visibilitychange', () => {
+    if (document.hidden) return
+    if (Date.now() - lastRefreshAt < 30000) return
+    maybeRefresh()
+  })
+  const handle = {
+    dispose: () => {
+      clearInterval(refreshTimer)
+      dragWatcher.dispose()
+      for (const off of disposers) { try { off() } catch (e) { /* 逐个摘，坏一个不影响其余 */ } }
+      dsmSessionDragActive = false
+    },
+  }
+  globalThis[WORKSPACE_DRAG_KEY] = handle
+  return () => {
+    // HMR：旧 cleanup 晚于新 apply，token 对不上说明这一代已被接管，别摘新的。
+    if (globalThis[WORKSPACE_DRAG_KEY] !== handle) return
+    delete globalThis[WORKSPACE_DRAG_KEY]
+    handle.dispose()
   }
 }
 
@@ -4926,7 +4975,8 @@ export function apply(ctx) {
   // MutationObserver 与全部注入 DOM 一并回收（否则泄漏到页面关闭）。
   const disposeSidebarDots = installSidebarStatusDots()
   if (disposeSidebarDots) ctx.effect(() => disposeSidebarDots)
-  installSidebarWorkspaceDrag()
+  const disposeWorkspaceDrag = installSidebarWorkspaceDrag()
+  if (disposeWorkspaceDrag) ctx.effect(() => disposeWorkspaceDrag)
   // 拖拽自动滚动只挂原生 drag 监听，插件停用 / HMR 时靠返回的 disposer 摘干净。
   // 不能写成 `ctx.effect(() => () => globalThis[key].dispose())`：HMR 时旧 cleanup
   // 晚于新 apply 执行，按全局键摘除会连新一代的监听器一起摘掉（即 install 那段

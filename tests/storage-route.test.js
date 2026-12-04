@@ -18,7 +18,6 @@ let routes
 let domainState
 let logPaths
 let liveSessions
-let activeId = null
 
 before(async () => {
   root = await mkdtemp(join(tmpdir(), 'dsm-storage-'))
@@ -70,7 +69,11 @@ before(async () => {
     sessionPersistence: {
       list: async () => headers,
       locate: (item) => (item && logPaths[item.id] ? { path: logPaths[item.id] } : null),
-      readFrom: async (sid) => ({ meta: headers.find((h) => h.id === sid) || null, events: [] }),
+      open: async (sid) => {
+        const h = headers.find((x) => x.id === sid)
+        if (!h) throw new Error('missing')
+        return { header: h, async read() { return [] }, async close() {} }
+      },
     },
     sessionQuery: {
       readTitleSnapshot: async (sid) => {
@@ -86,7 +89,6 @@ before(async () => {
     webServer: { register: (route) => { routes.set(route.path, route.handler); return () => {} } },
     get: (name) => {
       if (name === 'sessions') return sessions
-      if (name === 'activeSession' && activeId) return activeId
       return null
     },
     effect: (fn) => fn(),
@@ -177,13 +179,14 @@ test('an auto-archived session stays restorable — nothing is deleted', async (
 
 test('the session currently open is never auto-archived', async () => {
   await resetArchived()
-  activeId = 'old-1'
+  // 0.2 起 host 侧没有活跃会话访问器，唯一可信来源是客户端心跳。
+  await call('/archived-sessions/active-session', { clientId: 'browser', sessionId: 'old-1' })
   try {
     const result = await call('/archived-sessions/auto-archive/run', {})
     assert.equal(result.body.archived, 0)
     assert.deepEqual(domainState.archivedSessionIds, [])
   } finally {
-    activeId = null
+    await call('/archived-sessions/active-session', { clientId: 'browser', sessionId: null })
   }
 })
 

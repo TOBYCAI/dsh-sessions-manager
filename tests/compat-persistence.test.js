@@ -29,16 +29,16 @@ test('snapshot without a revision normalizes to a null revision', () => {
   assert.equal(entries[0].revision, null)
 })
 
-test('reads the legacy service shape', async () => {
+test('pre-0.1.3 readFrom shape is unsupported: reads refuse instead of falling back', async () => {
   const adapter = createPersistenceAdapter({
     async list() { return [{ id: 's1' }] },
-    async readFrom(id, offset) { return { meta: { id }, inheritedEventCount: 2, events: [{ seq: offset }] } },
+    async readFrom() { throw new Error('不该再被调用') },
   })
-  assert.equal(adapter.kind, 'legacy')
+  assert.equal(adapter.kind, 'unsupported')
   assert.equal(adapter.hasStat, false)
-  assert.deepEqual(await adapter.readSession('s1', 4), {
-    meta: { id: 's1' }, inheritedEventCount: 2, events: [{ seq: 4 }],
-  })
+  // 装配不炸（插件要能装载并诚实上报能力），但读取明确拒绝。
+  await assert.rejects(() => adapter.readSession('s1', 4), /0\.2/)
+  await assert.rejects(() => adapter.inspectSession('s1'), /0\.2/)
 })
 
 test('reads and always closes a SessionHandle', async () => {

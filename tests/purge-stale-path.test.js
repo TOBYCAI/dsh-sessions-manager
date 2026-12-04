@@ -41,14 +41,15 @@ before(async () => {
   staleEntryPath = join(dir, 'session.v4.jsonl.zstd')
 
   const header = { id: 'stale-a', cwd, version: 4 }
-  // 刻意不提供 open()：这是 legacy 布局，彻底删除走单文件 unlink 分支，
-  // 也就是这条路径才会真正暴露「假路径 → ENOENT 被吞」。
+  // 会话句柄在位（0.2 底板），但磁盘文件名停在老代命名——这正是「header 早已
+  // v4、盘上还是旧名」的真实用户现场，也只有这条路径会暴露「假路径 → ENOENT
+  // 被吞」。官方 locate 结果先验盘、验不过再按目录代际纠偏。
   const sp = {
     root,
     async list() { return [{ header }] },
     // 官方 locate 只按 header.version 拼名字，从不看盘
     locate: (h) => ({ path: join(root, projectKeyFor(h.cwd), encodeSegmentFor(h.id), 'session.v4.jsonl.zstd') }),
-    async readFrom() { return { meta: header, inheritedEventCount: 0, events: [] } },
+    async open() { return { header, async read() { return [] }, async close() {} } },
   }
 
   const domainState = { archivedSessionIds: [] }

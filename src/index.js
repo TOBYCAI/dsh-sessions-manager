@@ -127,33 +127,14 @@ function requireSessionId(value) {
 // and callers should treat the session as movable (the move path is
 // crash-safe via backup+rollback and re-syncs the live object afterwards).
 //
-// 这些访问器只在旧核心（≤0.1.6）里存在。0.1.7+ / 0.2.x 把「当前选中哪个会话」
-// 完全移到了客户端（uiWorkspace 持 mainView 引用），host 侧三个探测全部落空 →
-// 恒 null。所以真正的判定入口是下面的 getActiveSessionIds（客户端心跳优先），
-// 这个函数退化为旧核心的兜底探测。
-function legacyActiveSessionId(context) {
-  try {
-    const a = context.get('activeSession')
-    if (a != null) return (a && a.id != null) ? a.id : (typeof a === 'string' ? a : null)
-  } catch (e) { /* no such key */ }
-  try {
-    const c = context.get('currentSession')
-    if (c != null) return (c && c.id != null) ? c.id : (typeof c === 'string' ? c : null)
-  } catch (e) { /* no such key */ }
-  try {
-    const store = context.get('sessions')
-    if (store && store.active && store.active.id != null) return store.active.id
-  } catch (e) { /* no such key */ }
-  return null
-}
-
-// 活跃会话判定：优先采信客户端心跳（0.1.7+ 唯一可信来源），没有心跳才退回旧核心
-// 访问器探测。心跳过期/没有客户端连接 → 空集合，调用方按「无法证明活跃」处理。
+// 活跃会话判定：只采信客户端心跳。0.1.7 起「当前选中哪个会话」完全在客户端
+// （uiWorkspace 持 mainView 引用），host 侧没有可信来源；支持底板上到 0.2 之后，
+// 旧核心那三个访问器探测（activeSession / currentSession / sessions.active）
+// 恒为空，已随之移除。心跳过期或没有客户端连接 → 空集合，调用方按「无法证明
+// 活跃」处理，绝不猜。
 function getActiveSessionIds(context, tracker) {
   const reported = tracker ? tracker.activeIds() : null
-  if (reported && reported.size) return reported
-  const legacy = legacyActiveSessionId(context)
-  return legacy != null ? new Set([String(legacy)]) : new Set()
+  return reported && reported.size ? reported : new Set()
 }
 
 // foldTitle（v3.6.1 删除路径的兜底折叠）随 v3.6.2 #7 的「删除路径零解码」一并

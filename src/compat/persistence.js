@@ -82,9 +82,12 @@ export function normalizePersistenceList(values) {
 
 export function createPersistenceAdapter(service) {
   if (!service || typeof service.list !== 'function') throw new TypeError('sessionPersistence.list is required')
-
+  // 支持底板：DSH 0.2。会话句柄是唯一受支持的读取契约，pre-0.1.3 的 readFrom
+  // 整代已下线。缺 open 时不抛在装配期——插件仍要能装载并诚实上报「不支持」，
+  // 只有真正走到读取才拒绝，绝不悄悄换成另一种读法。
+  const hasHandle = typeof service.open === 'function'
   const hasStat = typeof service.stat === 'function'
-  const kind = typeof service.open === 'function' ? 'session-handle' : 'legacy'
+  const kind = hasHandle ? 'session-handle' : 'unsupported'
 
   async function listEntries(options) {
     return normalizePersistenceList(await service.list(options))
@@ -117,7 +120,7 @@ export function createPersistenceAdapter(service) {
   // handle itself so every code path (success, mid-chunk throw, abort) closes
   // it exactly once in `finally`.
   async function readChunks(id, { offset = 0, chunkSize = DEFAULT_CHUNK, signal, onEvents }) {
-    if (typeof service.open !== 'function') throw new Error('当前 DSH 持久化服务不支持读取会话')
+    if (!hasHandle) throw new Error('需要 DSH 0.2 或更高版本（会话句柄接口）')
     const handle = await service.open(id, 'read')
     if (!handle || typeof handle.read !== 'function' || typeof handle.close !== 'function') {
       await closeQuietly(handle)
@@ -146,47 +149,21 @@ export function createPersistenceAdapter(service) {
 
   // Streamed full inspection: folds the log chunk-by-chunk through `onEvents`
   // so 详情 / 导出 never materialize a whole large log in memory. `signal`
-  // (AbortSignal) cancels before the next chunk; the handle closes on every
-  // path. Legacy runtimes have no bounded read — readFrom already returns the
-  // complete log, which becomes a single onEvents batch.
+  // (AbortSignal) cancels before the next chunk; the handle closes on every path.
   async function inspectSession(id, opts = {}) {
     const chunkSize = Number.isSafeInteger(opts.chunkSize) && opts.chunkSize > 0 ? opts.chunkSize : DEFAULT_CHUNK
-    if (typeof service.open === 'function') {
-      // 取消发生在 open 之前：连 handle 都不去开。
-      if (opts.signal && opts.signal.aborted) {
-        const error = new Error('会话读取已取消')
-        error.code = 'DSM_READ_ABORTED'
-        throw error
-      }
-      return readChunks(id, { offset: opts.offset || 0, chunkSize, signal: opts.signal, onEvents: opts.onEvents })
-    }
-    if (typeof service.readFrom !== 'function') throw new Error('当前 DSH 持久化服务不支持读取会话')
+    // 取消发生在 open 之前：连 handle 都不去开。
     if (opts.signal && opts.signal.aborted) {
       const error = new Error('会话读取已取消')
       error.code = 'DSM_READ_ABORTED'
       throw error
     }
-    const result = await service.readFrom(id, opts.offset || 0)
-    const events = normalizeReadResult(result && result.events)
-    if (opts.onEvents && events.length) await opts.onEvents(events, { offset: opts.offset || 0, total: events.length })
-    return {
-      meta: result && result.meta ? result.meta : null,
-      inheritedEventCount: result && Number.isSafeInteger(result.inheritedEventCount) ? result.inheritedEventCount : 0,
-      eventCount: events.length,
-    }
+    return readChunks(id, { offset: opts.offset || 0, chunkSize, signal: opts.signal, onEvents: opts.onEvents })
   }
 
-  // Complete read (legacy convenience shape). Internally chunked; callers that
-  // stream should prefer inspectSession so large logs never buffer whole.
+  // Complete read (convenience shape). Internally chunked; callers that stream
+  // should prefer inspectSession so large logs never buffer whole.
   async function readSession(id, offset = 0) {
-    if (typeof service.readFrom === 'function') {
-      const result = await service.readFrom(id, offset)
-      return {
-        meta: result && result.meta ? result.meta : null,
-        inheritedEventCount: result && Number.isSafeInteger(result.inheritedEventCount) ? result.inheritedEventCount : 0,
-        events: result && Array.isArray(result.events) ? result.events : [],
-      }
-    }
     const events = []
     const summary = await readChunks(id, { offset, onEvents: (batch) => { events.push(...batch) } })
     return {
@@ -201,9 +178,10 @@ export function createPersistenceAdapter(service) {
     return null
   }
 
-  // 落盘校验版定位：legacy 走官方 locate；handle 时代官方收走了 locate，改由
-  // handle-era-paths 的三层守卫推导（root 实例字段 → 目录结构 → id 归属），
-  // 任一层失败返回 null，调用方安全降级。返回 { path, sessionDir|null }。
+  // 落盘校验版定位：权威路径是 handle-era-paths 的三层守卫推导（root 实例字段
+  // → 目录结构 → id 归属），任一层失败返回 null，调用方安全降级。
+  // 若运行时仍暴露官方 locate，只当一条**先验盘再采信**的快捷路径，绝不裸信。
+  // 返回 { path, sessionDir|null }。
   //
   // 关键：官方 `locate()` 只按 `header.version` 拼文件名，从不看盘。老会话的
   // header 早已升到 v4，磁盘上却还是 legacy 的 `session.jsonl.zstd`（8/28–9/7

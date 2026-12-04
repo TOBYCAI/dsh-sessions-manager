@@ -722,3 +722,28 @@ export function overflowPlan(text, more) {
     changed: true,
   }
 }
+
+// 父会话 → 子代理数。已进回收站 / 已彻底删除的子代理不计数，否则删完了徽标
+// 数字还挂着。抽成纯函数是为了能脱离 DOM 直接测，也让 paint 里的派生缓存
+// 有一份可核对的口径。
+export function deriveKidsByParent(lineage, trashIds, purged) {
+  const out = new Map()
+  if (!lineage || typeof lineage.entries !== 'function') return out
+  const trash = trashIds instanceof Set ? trashIds : null
+  const gone = purged instanceof Set ? purged : new Set()
+  for (const [id, info] of lineage.entries()) {
+    if (!info || info.origin !== 'subagent' || !info.parentSession) continue
+    if ((trash && trash.has(id)) || gone.has(id)) continue
+    out.set(info.parentSession, (out.get(info.parentSession) || 0) + 1)
+  }
+  return out
+}
+
+// 侧栏观察器要不要重新绑定。细监听挂在列表根上，根被上游换掉（切路由、整树
+// 重挂）时必须立刻改挂，否则侧栏增强会静默停摆到下一次兜底 tick。
+// root 为 null 表示还没找到根；此时挂在 body 上兜着，同样需要继续找。
+export function sidebarWatchNeedsRebind(root, body) {
+  if (!root) return true
+  if (root === body) return true
+  return root.isConnected === false
+}

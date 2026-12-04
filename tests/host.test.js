@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { Readable } from 'node:stream'
-import { existsSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -24,9 +24,10 @@ before(async () => {
   const { apply } = await import(`../src/index.js?test=${Date.now()}`)
   routes = new Map()
   domainState = { archivedSessionIds: [] }
-  // Match DSH's real persistence layout: the session id owns a directory,
-  // while the log filename itself is the generic session.jsonl.zstd.
-  sessionPath = join(root, 'known-1', 'session.jsonl.zstd')
+  // 0.2 会话句柄时代的真实磁盘布局：root / 工作区键 / 会话 id 段 / 通用日志名。
+  // 彻底删除要靠这套结构推导归属，夹具必须与真栈一致，否则守卫会（正确地）拒绝。
+  const { projectKeyFor, encodeSegmentFor } = await import('../src/handle-era-paths.js')
+  sessionPath = join(root, projectKeyFor(root), encodeSegmentFor('known-1'), 'session.jsonl.zstd')
   await mkdir(dirname(sessionPath), { recursive: true })
   await writeFile(sessionPath, 'test')
   const header = { id: 'known-1', cwd: root, title: 'Known session', createdAt: Date.now() }
@@ -42,11 +43,15 @@ before(async () => {
       archiveSession: async (sid) => { if (!domainState.archivedSessionIds.includes(sid)) domainState.archivedSessionIds.push(sid) },
     },
     sessionPersistence: {
+      root,
       // 真实后端的 list 读磁盘：日志被 unlink 后不再返回该会话。indexStale
       // 刻意让索引「记得」一个已消失的会话，用于恢复校验的错误分支。
       list: async () => (indexStale || existsSync(sessionPath) ? [header] : []),
       locate: (item) => item.id === 'known-1' ? { path: sessionPath } : null,
-      readFrom: async (sid) => sid === 'known-1' ? { meta: header, events: [] } : Promise.reject(new Error('missing')),
+      open: async (sid) => {
+        if (sid !== 'known-1') throw new Error('missing')
+        return { header, async read() { return [] }, async close() {} }
+      },
     },
     sessionQuery: {
       readTitleSnapshot: async () => ({ session: header, title: { title: 'Latest renamed title' } }),
@@ -77,6 +82,8 @@ function resetSessionFixture() {
   domainState.archivedSessionIds = []
   if (!existsSync(sessionPath)) {
     // 动态 list mock 依赖磁盘现状：先落一个最小日志文件再继续。
+    // 句柄时代的彻底删除会连会话目录一起收走，所以目录也要重建。
+    mkdirSync(dirname(sessionPath), { recursive: true })
     writeFileSync(sessionPath, 'test')
   }
 }
@@ -84,7 +91,7 @@ function resetSessionFixture() {
 test('reports the runtime action capabilities used by the UI', async () => {
   const result = await call('/archived-sessions/capabilities')
   assert.equal(result.status, 200)
-  assert.equal(result.body.persistence, 'legacy')
+  assert.equal(result.body.persistence, 'session-handle')
   assert.equal(result.body.actions.read.available, true)
   assert.equal(result.body.actions.purge.available, true)
   assert.equal(typeof result.body.actions.move.reason === 'string' || result.body.actions.move.available, true)
@@ -279,6 +286,7 @@ test('a purged tombstone never suppresses a later session with the same id', asy
   assert.equal(during.body.purgedSessionIds.includes('known-1'), true)
 
   // 同 id 会话重新出现（重建/重新落盘）：墓碑必须让位，不能永久压住。
+  await mkdir(dirname(sessionPath), { recursive: true })
   await writeFile(sessionPath, 'reborn')
   const panel = await call('/archived-sessions/sessions', {})
   assert.equal(panel.body.items.some((item) => item.sessionId === 'known-1'), true, 'recreated session must be listed again')
