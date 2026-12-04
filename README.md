@@ -40,7 +40,7 @@ dsh plugin --profile desktop add link:/path/to/dsh-sessions-manager
 | 位置 | 多了什么 |
 |---|---|
 | 侧栏会话行的 ⋯ 菜单 | 标记未读、收藏、移动会话、删除会话 |
-| 侧栏父会话行 | 「▸ N 子代理」折叠、绿色「⑂ 分支」标记 |
+| 侧栏父会话行 | 「▸ N」子代理折叠徽标、绿色「⑂ 分支」标记 |
 | 设置 → 会话管理 | 全部会话的列表、搜索、筛选、详情、批量操作 |
 | 同上 → 回收站 | 删掉的会话，可恢复或彻底清理 |
 
@@ -65,7 +65,9 @@ dsh plugin --profile desktop add link:/path/to/dsh-sessions-manager
 
 ### 子代理与分支
 
-DSH 侧栏按设计不显示子代理行。插件按官方头部字段（`origin: 'subagent'`、`parentSession`、`delegationDepth`）把子代理行插到父会话下面：父行被选中或鼠标悬停时冒出「▸ N 子代理」，点开是缩进的子行，点一下就用官方 API 打开那个子代理会话。子代理被删掉后，折叠列表跟着收敛。
+DSH 侧栏按设计不显示子代理行。插件按官方头部字段（`origin: 'subagent'`、`parentSession`、`delegationDepth`）把子代理行插到父会话下面：父行被选中或鼠标悬停时冒出一枚圆角徽标「▸ N」（N 是子代理数，完整说明在悬停提示与读屏标签里），点开是缩进的子行，点一下就用官方 API 打开那个子代理会话。子代理被删掉后，折叠列表跟着收敛。
+
+子行标题走官方投影缓存，冷会话的标题在后台预热：预热期间画骨架条占位，预热落定自动补齐，不会停在半截 ID 上。确实没有标题的（老 runtime 没有预热通道，或日志里就没有标题事件）显示成「未命名 · 短 ID」，彼此仍可区分，完整 ID 悬停可见。
 
 fork 出来的会话带绿色「⑂ 分支」标记，悬停能看到来源父会话。
 
@@ -202,7 +204,7 @@ DSH 给每个会话日志加了单写者锁。会话一旦被打开（哪怕只�
 
 ![主页侧边栏 ⋯ 菜单（标记未读、移动会话、删除会话）](assets/screenshot-session-submenu.png)
 
-![主页侧边栏子代理折叠（「▸ N 子代理」徽标 + 就地展开）与「⑂ 分支」标记](assets/screenshot-session-subagent.png)
+![主页侧边栏子代理折叠（「▸ N」徽标 + 就地展开）与「⑂ 分支」标记](assets/screenshot-session-subagent.png)
 
 ![设置面板「会话管理」（血缘分组 / 空白视图 / 筛选收纳）](assets/screenshot-session-settings.png)
 

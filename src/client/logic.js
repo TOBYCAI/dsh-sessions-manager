@@ -152,6 +152,55 @@ export function shortId(id) {
   return tail.length <= 10 ? tail : tail.slice(0, 8) + '…'
 }
 
+// issue #32：子代理行的标题呈现。旧实现拿不到标题就一律回落成 `xxxxxxxx…`，
+// 那个省略号谎称「后面还有内容」，实际后面什么都没有——名字只有 60 来像素，
+// 却被 flex:1 撑满整行，于是行内空出一大片。三种状态必须各有明确语义：
+//   title    → 真标题，原样用
+//   skeleton → 预热在途，画骨架条占位（完整 id 留在 title 属性里可悬停）
+//   unnamed  → 预热已结束仍无标题（老 runtime 没有预热通道 / 日志里就没有
+//              标题事件）：明说「未命名」并带短 ID，多条未命名之间仍可区分。
+//              这里的短 ID **不带省略号**——它是完整展示的短 id，不是被截断的标题。
+export function subRowLabel({ title = '', sessionId = '', warming = false } = {}) {
+  const t = typeof title === 'string' ? title.trim() : ''
+  if (t) return { kind: 'title', text: t, id: '' }
+  const raw = String(sessionId == null ? '' : sessionId)
+  const tail = raw.startsWith('session-') ? raw.slice(8) : raw
+  const id = tail.length <= 8 ? tail : tail.slice(0, 8)
+  if (warming) return { kind: 'skeleton', text: '', id }
+  return { kind: 'unnamed', text: id ? '未命名 · ' + id : '未命名子代理', id }
+}
+
+// 预热是否仍在途。除了服务端两个 busy 标志，本地重取在途也算——否则预热刚
+// 转空闲、新标题还在路上时，冷行会先闪一下「未命名」再跳成真标题。
+export function subTreeWarming({ warmPending = false, refinePending = false, status = '' } = {}) {
+  return !!(warmPending || refinePending || status === 'loading')
+}
+
+// 展开的子树里是否还有冷标题（递归）。供热预完成钩子判断值不值得重拉。
+export function subTreeHasColdTitle(nodes) {
+  for (const n of nodes || []) {
+    const t = n && typeof n.title === 'string' ? n.title.trim() : ''
+    if (!t) return true
+    if (subTreeHasColdTitle(n.children)) return true
+  }
+  return false
+}
+
+// issue #32：徽标收紧成「caret + 数字」的圆角 pill，完整语义交给 aria-label /
+// title —— 视觉省下的宽度不能拿无障碍去换。
+export function kidsBadgeA11y(count, open) {
+  return (open ? '收起' : '展开') + '该会话的 ' + count + ' 个子代理'
+}
+
+// 展开动画的逐行延迟：只给前 8 行排队，之后一律同拍。500 节点上限的树不能
+// 排到几十秒，否则后面的行看起来像卡住了。
+export const SUB_ROW_STAGGER_MAX = 8
+export const SUB_ROW_STAGGER_MS = 18
+export function subRowStaggerMs(index) {
+  const i = Number.isFinite(index) && index > 0 ? Math.floor(index) : 0
+  return Math.min(i, SUB_ROW_STAGGER_MAX - 1) * SUB_ROW_STAGGER_MS
+}
+
 // 打开子代理之后的提示文案。三种结果要传达三件不同的事，混成一句「打不开」
 // 会让人既不知道原因、也不知道下一步：
 //   ok         → 已经切过去了；在设置面板里会话区被挡着，得提醒关掉才看得到

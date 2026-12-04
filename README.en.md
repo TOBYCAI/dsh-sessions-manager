@@ -40,7 +40,7 @@ To remove it: `dsh plugin --profile desktop remove dsh-sessions-manager`. No ses
 | Where | What's added |
 |---|---|
 | Sidebar session ⋯ menu | Mark unread, star / unstar, move session, delete session |
-| Sidebar parent rows | "▸ N 子代理" folding, a green "⑂ 分支" badge |
+| Sidebar parent rows | A "▸ N" subagent folding badge, a green "⑂ 分支" badge |
 | Settings → 会话管理 | Every session, with search, filters, details and batch actions |
 | Same panel → Recycle bin | Deleted sessions, restorable or purgeable |
 
@@ -65,7 +65,9 @@ Hold the drag near the top or bottom edge of the sidebar list and it scrolls. It
 
 ### Subagents and branches
 
-DSH's sidebar deliberately doesn't render subagent rows. The plugin reads the official header fields (`origin: 'subagent'`, `parentSession`, `delegationDepth`) and injects those rows under their parent: a "▸ N 子代理" badge shows up when the parent row is selected or hovered, clicking it expands the indented children, clicking a child opens that subagent through the official API. Delete a subagent and the folded list shrinks with it.
+DSH's sidebar deliberately doesn't render subagent rows. The plugin reads the official header fields (`origin: 'subagent'`, `parentSession`, `delegationDepth`) and injects those rows under their parent: a rounded "▸ N" badge shows up when the parent row is selected or hovered (N is the subagent count; the full wording lives in the tooltip and the screen-reader label), clicking it expands the indented children, clicking a child opens that subagent through the official API. Delete a subagent and the folded list shrinks with it.
+
+Child titles come from the official projection cache, and cold sessions are warmed in the background: a skeleton bar holds the space while warming, and the real title fills in on its own once warmup settles, so a row never stays stuck on half an id. Sessions that genuinely have no title (older runtimes without a warmup channel, or logs that never carried a title event) read "未命名 · short id", still distinguishable from each other, with the full id available on hover.
 
 Forked sessions carry a green "⑂ 分支" badge; hover to see which session they came from.
 
@@ -202,7 +204,7 @@ The plugin hides empty rows in the sidebar, but **the current session is never h
 
 ![Sidebar ⋯ menu: mark unread, move session, delete session](assets/screenshot-session-submenu.png)
 
-![Sidebar subagent folding ("▸ N 子代理" badge + in-place expansion) and the "⑂ 分支" branch badge](assets/screenshot-session-subagent.png)
+![Sidebar subagent folding ("▸ N" badge + in-place expansion) and the "⑂ 分支" branch badge](assets/screenshot-session-subagent.png)
 
 ![Settings panel "Session Manager" (lineage grouping / empty view / collapsed filters)](assets/screenshot-session-settings.png)
 
