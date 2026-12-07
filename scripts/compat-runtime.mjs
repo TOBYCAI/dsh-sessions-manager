@@ -106,31 +106,19 @@ try {
   // Header must carry the full current-format vocabulary (version/isSeeded/
   // delegationDepth): a sparse header materializes, but the backend's own header
   // reader then classifies the frame as malformed and list()/stat() silently skip it.
-  // **version 必须等于后端的当前格式版本**（0.1.2/0.1.3 = v2，0.1.5+ = v3），
-  // 否则 encodeCurrentHeader 直接抛 `encodeCurrent requires Session format vN`。
-  // 当前格式版本的探测。0.1.7 起官方把 catalog 拆到了独立包
-  // @deepseek-ai/dsh-session-format-catalog（sessionFormatCatalog.currentVersion）；
-  // 0.1.5 及更早则并在 @deepseek-ai/dsh-session-format 内。两个布局都试，
-  // 都失败才回落到 3（0.1.5 的当前版本）。
-  let CURRENT_FORMAT_VERSION = 3
-  try {
-    const catalogUrl = pathToFileURL(join(
-      dirname(requireFrom(pkgs.persistenceJsonl).resolve('@deepseek-ai/dsh-session-format-catalog/package.json')),
-      'lib/index.js',
-    )).href
-    CURRENT_FORMAT_VERSION = (await import(catalogUrl)).sessionFormatCatalog.currentVersion
-  } catch (e) {
-    try {
-      const formatUrl = pathToFileURL(join(
-        dirname(requireFrom(pkgs.persistenceJsonl).resolve('@deepseek-ai/dsh-session-format/package.json')),
-        'lib/index.js',
-      )).href
-      CURRENT_FORMAT_VERSION = (await import(formatUrl)).sessionFormatCatalog?.currentVersion ?? 3
-    } catch (_) { /* 保留回落值 3 */ }
-  }
-  // handle.read() 的返回值形态随版本变化：0.1.3 是事件数组，0.1.5 是
-  // `{ eventState, events }`。这个 helper 同时充当形态回归断言——形态不认识就返回
-  // null，下面的 check 会立刻失败（2026-09-10 的读取恒空事故就属于这一类）。
+  // **version 必须等于后端的当前格式版本**，否则 encodeCurrentHeader 直接抛
+  // `encodeCurrent requires Session format vN`。0.2 底板上 catalog 一定是独立包
+  // @deepseek-ai/dsh-session-format-catalog；读不到就是契约破了，直接失败，
+  // 不再回落到某个写死的旧版本号（那会把格式漂移伪装成通过）。
+  const catalogUrl = pathToFileURL(join(
+    dirname(requireFrom(pkgs.persistenceJsonl).resolve('@deepseek-ai/dsh-session-format-catalog/package.json')),
+    'lib/index.js',
+  )).href
+  const CURRENT_FORMAT_VERSION = (await import(catalogUrl)).sessionFormatCatalog.currentVersion
+  check('session format catalog exposes currentVersion', Number.isInteger(CURRENT_FORMAT_VERSION), CURRENT_FORMAT_VERSION)
+  // handle.read() 的返回值形态断言：不认识就返回 null，下面的 check 立刻失败
+  // （2026-09-10 的读取恒空事故就属于这一类）。数组形态一并接受，成本两行，
+  // 留着是为了上游哪天改回扁平返回时能一眼看出是形态变了而不是读空了。
   const readEvents = (result) => Array.isArray(result)
     ? result
     : (result && Array.isArray(result.events) ? result.events : null)
@@ -288,148 +276,31 @@ try {
   check('purge succeeds after the writer closes', (await sp.stat(holdWriter.id)) === undefined && (await sp.stat(busyId)) !== undefined)
   void busyStat
 
-  // ---- ROUTE-level smoke: boot the FULL plugin and drive real web routes ---
-  // 背景：v3.5.2 的「彻底删除」路由曾因引用未定义变量在 0.1.3 上稳定崩溃，
-  // 而本脚本的 ops 直连冒烟全程绿灯——路由层回归与 ops 直连不可互替。
-  // 本节在真实 alpha.1 后端上以完整 apply() 启动插件，直接驱动
-  // /archived-sessions/move 与 /archived-sessions/trash/purge 路由。
-  //
-  // P3-B（2026-09-29 审计）：runtime 已有真栈（storage / storage-json /
-  // storage-domain / workspace 包，0.2.0 起 dsh-base 默认组合全带）时，本节的
-  // storageDomain 旧形状 stub 与 mock registry **不再运行**——全部路由级检查
-  // （含 purge 路由与移动字节一致性）已并入下方 DOMAIN-level 真栈段，消除
-  // 「同一路由两套依赖形状」的双真相源。0.1.7 及更早 runtime 仍走本节保底。
+  // ---- 真栈前置校验 -------------------------------------------------------
+  // 支持底板 DSH 0.2：dsh-base 默认组合自带 storage / storage-json /
+  // storage-domain / workspace 四件套，路由级冒烟只有 DOMAIN-level 真栈这一条
+  // 路径。原先这里还留着一套「缺真栈就用旧形状 stub 顶上」的 ROUTE-level 兜底
+  // （111 行 / 7 项检查），在 0.2 上永远不会执行，且与真栈段构成同一路由的两套
+  // 依赖形状——双真相源，已随 0.1.x 下线一并删除。
+  // 现在缺包直接判失败：静默跳过等于唯一的路由级冒烟没跑还报绿。
   const resolvePkgDirProbe = (n) => {
     try { return dirname(requireFrom(pkgs.persistence).resolve(`@deepseek-ai/${n}/package.json`)) } catch (e) { return null }
   }
-  const hasRealStack = !!(resolvePkgDirProbe('dsh-storage') && resolvePkgDirProbe('dsh-storage-json')
-    && resolvePkgDirProbe('dsh-storage-domain') && resolvePkgDirProbe('dsh-workspace'))
-  if (hasRealStack) {
-    console.log('  · legacy route stubs skipped（真栈可用：路由级检查已并入 DOMAIN-level 真栈段）')
-  } else {
-    process.env.DSH_SESSIONS_MANAGER_TRASH_DIR = await mkdtemp(join(tmpdir(), 'dsm-runtime-trash-'))
-  // 待移动队列也要落到临时目录，别写进真实的 ~/.dsh/sessions-manager。
-  process.env.DSH_SESSIONS_MANAGER_PENDING_DIR = await mkdtemp(join(tmpdir(), 'dsm-runtime-pending-'))
-    const { writeFile } = await import('node:fs/promises')
-    const { join: pjoin } = await import('node:path')
-
-    const routes = new Map()
-    const mkEntity = (dir) => ({
-      id: dir,
-      title: dir,
-      path: dir,
-      sessionIds: [],
-      async attachSession(id) { if (!this.sessionIds.includes(id)) this.sessionIds.push(id) },
-      async detachSession(id) { this.sessionIds = this.sessionIds.filter((x) => x !== id) },
-    })
-    const headers = new Map()
-    const sessionPaths = new Map()
-    const entities = new Map()
-    const regState = { archivedSessionIds: [] }
-    const hostCtx = {
-      workspaceRegistry: {
-        list: () => [...entities.values()],
-        state: regState,
-        archiveSession: async () => {},
-        create: async (path) => { if (!entities.has(path)) entities.set(path, mkEntity(path)); return entities.get(path) },
-        headers,
-        sessionPaths,
-        replaceHeaderIndex: async (entries) => { for (const h of entries) headers.set(h.id, h) },
-        rebuildEntities() {},
-      },
-      sessionPersistence: sp,
-      sessionQuery: {
-        readTitleSnapshots: async (ids) => ids.map((id) => ({ status: 'fulfilled', value: { session: { id }, title: { title: `Route ${id}` } } })),
-      },
-      storageDomain: { get: () => ({ global: { get: () => regState, set: async (next) => Object.assign(regState, next) } }) },
-      webServer: { register: (route) => { routes.set(route.path, route.handler); return () => {} } },
-      get: () => null,
-      effect: (fn) => fn(),
-    }
-    const pluginMod = await import('../src/index.js')
-    pluginMod.apply(hostCtx)
-
-    const callRoute = async (path, body) => {
-      const { Readable } = await import('node:stream')
-      const req = Readable.from([Buffer.from(JSON.stringify(body))])
-      let status = 200
-      let text = ''
-      const res = { writeHead: (value) => { status = value }, end: (value) => { text += value || '' } }
-      await routes.get(path)(req, res)
-      return { status, body: JSON.parse(text) }
-    }
-
-    // MOVE 路由：真实后端上官方 create+append 重放跨工作区迁移。
-    const mvHeader = {
-      id: `route-mv-${Date.now().toString(36)}`,
-      cwd: root,
-      createdAt: Date.now(),
-      version: CURRENT_FORMAT_VERSION,
-      isSeeded: false,
-      delegationDepth: 0,
-    }
-    const mvWrite = await sp.create(mvHeader)
-    await mvWrite.append(mkBatch(0, 2))
-    await mvWrite.flush()
-    await mvWrite.close()
-    const mvTarget = await (await import('node:fs/promises')).realpath(
-      await (async () => { const f = await import('node:fs/promises'); await f.mkdir(join(root, 'route-ws-b'), { recursive: true }); return join(root, 'route-ws-b') })(),
-    )
-    const mvRes = await callRoute('/archived-sessions/move', { sessionId: mvHeader.id, targetPath: mvTarget })
-    check('route /move: 200 + moved', mvRes.status === 200 && mvRes.body.moved === true, mvRes.body)
-    const mvStat = await sp.stat(mvHeader.id)
-    check('route /move: official stat carries the new cwd', !!mvStat && mvStat.header.cwd === mvTarget, mvStat && mvStat.header.cwd)
-    check('route /move: workspace registry redirected', sessionPaths.get(mvHeader.id) === mvTarget)
-    const mvReread = await adapter.readSession(mvHeader.id, 0)
-    check('route /move: events preserved byte-identically', mvReread.events.length === 3, mvReread.events.length)
-
-    // PURGE 路由：预置真实回收站索引 → 走完整路由 → 官方 stat 复核消失。
-    const purgeHeader = {
-      id: `route-purge-${Date.now().toString(36)}`,
-      cwd: root,
-      createdAt: Date.now(),
-      version: CURRENT_FORMAT_VERSION,
-      isSeeded: false,
-      delegationDepth: 0,
-    }
-    const purgeWrite = await sp.create(purgeHeader)
-    await purgeWrite.append(mkBatch(0, 1))
-    await purgeWrite.flush()
-    await purgeWrite.close()
-    const purgeStat = await sp.stat(purgeHeader.id)
-    const { locateSessionArtifacts } = await import('../src/handle-era-paths.js')
-    const purgeArtifacts = await locateSessionArtifacts(sp, purgeStat.header)
-    const trashIndex = pjoin(process.env.DSH_SESSIONS_MANAGER_TRASH_DIR, 'index.json')
-    await writeFile(trashIndex, JSON.stringify({
-      schemaVersion: 2,
-      settings: { retentionDays: 0 },
-      items: [{ sessionId: purgeHeader.id, title: 'Route purge', originalPath: purgeArtifacts.logPath, deletedAt: 1 }],
-      purgedSessionIds: [],
-    }))
-    const purgeRes = await callRoute('/archived-sessions/trash/purge', { sessionId: purgeHeader.id })
-    check('route /trash/purge: 200 + purged', purgeRes.status === 200 && purgeRes.body.purged === true, purgeRes.body)
-    check('route /trash/purge: official stat no longer sees the session', (await sp.stat(purgeHeader.id)) === undefined)
-    check('route /trash/purge: tombstone persisted + item removed', (async () => {
-      const { readFileSync } = await import('node:fs')
-      const store = JSON.parse(readFileSync(trashIndex, 'utf8'))
-      return store.purgedSessionIds.includes(purgeHeader.id) && store.items.length === 0
-    })())
-
-    await rm(process.env.DSH_SESSIONS_MANAGER_TRASH_DIR, { recursive: true, force: true }).catch(() => {})
-  }
+  const missingStack = ['dsh-storage', 'dsh-storage-json', 'dsh-storage-domain', 'dsh-workspace']
+    .filter((n) => !resolvePkgDirProbe(n))
+  check('runtime ships the full 0.2 stack (storage/storage-json/storage-domain/workspace)',
+    missingStack.length === 0, missingStack)
 
   // ---- DOMAIN-level route smoke: 真实 storageDomain + 真实 workspaceRegistry --
-  // 背景：ROUTE-level 节把 storageDomain stub 成了旧形状（{ global: { get, set } }），
+  // 背景：早年的 ROUTE-level 节把 storageDomain stub 成了旧形状（{ global: { get, set } }），
   // 于是「归档状态落进官方域」这条路径从未被真实后端碰过——而 0.2.0 的
   // storageDomain 是 DomainFacility：get(name) 只返回**已打开**的域，域的 global
   // 由 zod schema 校验（未知键会被 strip，写错字段不会报错但重启后消失）。
   // 本节把 storage 枢纽 + json 后端 + 领域设施 + 官方 WorkspaceRegistry 全真起一遍，
   // 在真栈上跑归档 / 恢复 / 标签 / 统计 / 移动 / 回收站路由，并回到磁盘介质核验
   // 归档状态真的持久化了（内存态不算数）。
-  // P3-B（2026-09-29 审计）起本节还是 0.2.0+ 的**唯一**路由级冒烟：ROUTE-level 的
-  // move 字节一致性、purge 路由与 registry 重定向检查已并入此处；stub 版仅在
-  // 缺真栈的旧 runtime 上运行。
-  // runtime 缺包（0.1.7 及更早没有 storage-domain）时整段跳过，不算失败。
+  // 本节是路由级冒烟的**唯一**真相源：move 字节一致性、purge 路由与 registry
+  // 重定向检查都在这里。旧的 stub 版已随 0.1.x 下线删除。
   {
     const resolvePkgDir = (n) => {
       try { return dirname(requireFrom(pkgs.persistence).resolve(`@deepseek-ai/${n}/package.json`)) } catch (e) { return null }
@@ -439,7 +310,9 @@ try {
     const dirDomain = resolvePkgDir('dsh-storage-domain')
     const dirWorkspace = resolvePkgDir('dsh-workspace')
     if (!dirStorage || !dirStorageJson || !dirDomain || !dirWorkspace) {
-      console.log('  · domain-level smoke skipped（runtime 缺少 storage / storage-json / storage-domain / workspace 包）')
+      // 真栈四件套已在上面判过失败；这里再兜一次，绝不静默跳过——本节是
+      // 0.2 上唯一的路由级冒烟，跳过还报绿等于没测。
+      check('domain-level smoke has the real stack', false, '缺少 storage / storage-json / storage-domain / workspace 包')
     } else {
       const loadLib = (dir) => import(pathToFileURL(join(dir, 'lib/index.js')).href)
       const storageMod = await loadLib(dirStorage)
@@ -689,7 +562,9 @@ try {
   //   1) 旧代日志在当前后端上可被 list/stat/读取（官方 restore 迁移机制）；
   //   2) moveSessionToCwd 能把它搬到新工作区（create 路径的 header 版本兼容）；
   //   3) 移动后落盘的当前代 === 后端当前格式版本（真迁移，不是仅改名）。
-  // 0.1.7（v4）与 0.1.5（v3）之间的格式跳变靠这段钉死；不带参数则整段跳过。
+  // 注意：这测的是**旧代日志文件**，不是旧代 runtime。老会话的 v3 日志至今躺在
+  // 用户盘上，0.2 后端仍要能读它、搬它、并把它重写成当前代——所以这段保留。
+  // 不带参数则整段跳过。
   const legacyIdx = process.argv.indexOf('--legacy-log')
   if (legacyIdx >= 0 && process.argv[legacyIdx + 1]) {
     const legacyLogPath = resolve(process.argv[legacyIdx + 1])

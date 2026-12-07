@@ -27,8 +27,16 @@ import { fileURLToPath } from 'node:url'
 const REPO_ROOT = join(fileURLToPath(import.meta.url), '..', '..')
 const RUNTIME = process.argv[2]
 if (!RUNTIME || RUNTIME.startsWith('-')) {
-  console.error('用法: node scripts/compat-smoke.mjs <@deepseek-ai/dsh 版本，如 0.1.2-alpha.1>')
+  console.error('用法: node scripts/compat-smoke.mjs <@deepseek-ai/dsh 版本，如 0.2.2-rc.5>')
   process.exit(2)
+}
+
+// 支持底板 0.2。CI 的版本集合来自 npm dist-tags，上游哪天把某个 0.1.x 挂回
+// latest/next，这里会明确跳过而不是拿不支持的运行时去跑一遍再开 issue。
+const [maj, min] = RUNTIME.split('.').map((n) => parseInt(n, 10))
+if (Number.isFinite(maj) && Number.isFinite(min) && (maj === 0 && min < 2)) {
+  console.log(`→ ${RUNTIME} 低于支持底板 0.2，跳过（0.1.x 已不再兼容）`)
+  process.exit(0)
 }
 
 // 与 src/index.js 的 inject 列表保持一致（外加 plugin get() 需要的 'sessions'）。
