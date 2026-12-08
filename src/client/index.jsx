@@ -2634,6 +2634,13 @@ function SessionPanel({ workspacesSvc }) {
 // the session id (and current cwd) off that fiber, then clone an existing menu
 // item to append "移动会话" / "删除会话". This is intentionally a DOM shim and is
 // fragile against DSH UI updates (class names / fiber shape / menu markup).
+/* 子代理行的名字按内容收缩、体积靠 margin-left:auto 右对齐：短标题不再被拉伸出
+   空档，体积那一列的对齐也保住（数据列对齐比「填满」更重要）。
+   只作用于侧栏子代理行 —— .dsm-sub-name 这个类名移动菜单也在用，那边仍要
+   flex:1 把「当前」标记顶到右边缘，不能被这条规则带走。
+   注：这段必须留在模板字符串外面。CSS 模板是反引号字符串，注释里只要出现一个
+   反引号就会提前闭合它，后面整段 CSS 会变成 JS 表达式，factory 求值时报
+   ReferenceError（v3.9.0 的事故，issue #33）。同理，模板内不要写 ${。 */
 const SIDEBAR_AUG_CSS = `
 .dsm-backdrop{position:fixed;inset:0;z-index:2147483600;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:16px}
 .dsm-dlg{width:min(420px,92vw);background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l3);border-radius:14px;padding:18px;box-shadow:0 16px 48px rgb(0 0 0/.28);display:flex;flex-direction:column;gap:12px}
@@ -2719,10 +2726,6 @@ const SIDEBAR_AUG_CSS = `
 .dsm-sub-row{display:flex;align-items:center;gap:8px;min-height:24px;padding-right:6px;border-radius:7px;font-size:11.5px;color:var(--dsw-alias-label-secondary);position:relative}
 .dsm-sub-row:hover{background:var(--dsw-alias-interactive-bg-hover);cursor:pointer}
 .dsm-sub-row:hover .dsm-sub-name{color:var(--dsw-alias-label-primary)}
-/* 名字按内容收缩、体积靠 margin-left:auto 右对齐：短标题不再被拉伸出空档，
-   体积那一列的对齐也保住（数据列对齐比「填满」更重要）。
-   只作用于侧栏子代理行——`.dsm-sub-name` 这个类名移动菜单也在用，那边仍要
-   flex:1 把「当前」标记顶到右边缘，不能被这条规则带走。 */
 .dsm-sub-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dsm-sub-row .dsm-sub-name{flex:0 1 auto}
 .dsm-sub-unnamed{color:var(--dsw-alias-label-tertiary)}

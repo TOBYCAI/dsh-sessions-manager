@@ -27,5 +27,11 @@ jobs:
       - name: Build
         run: npm run build
 
+      # 发布前必须证明客户端包真的能被装载：v3.9.0 就是「能构建、能 --check、
+      # 单测全绿」但 factory 一求值就 ReferenceError 的产物（issue #33）。
+      # 只跑这一条定向用例，几秒钟，不拖发布节奏。
+      - name: Verify the client bundle loads
+        run: node --test tests/client-bundle.test.js
+
       - name: Publish to npm
         run: npm publish --access public
