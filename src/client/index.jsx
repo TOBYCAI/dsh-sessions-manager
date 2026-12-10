@@ -11,7 +11,7 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { aliveSessionCount, applyTagFilter, canDropOnWorkspace, collapsedVisibleTotal, countRenderedVisible, deriveKidsByParent, dragAutoScrollStep, effectiveTitleOf, filterShapeFromSaved, filterSnapshotOf, foldBranches, foldOrphanSubagents, foldSubagents, kidsBadgeA11y, matchWorkspaceFilter, noticeToastPlan, openSubagentToast, overflowPlan, overlayStarred, pathTail, STAR_PATH, remainingRows, sessionForNodes, shortId, shouldHideEmptyGroup, sidebarWatchNeedsRebind, STAR_ICON_KEYS, starMenuIconKey, starMenuLabel, starredOf, subRowLabel, subRowStaggerMs, subTreeHasColdTitle, subTreeWarming, tagDeleteConfirm, titleBackfillDecision, toastDurationFor, workspaceForNodes, WS_GONE, WS_UNGROUPED } from './logic.js'
+import { aliveSessionCount, applyTagFilter, canDropOnWorkspace, collapsedVisibleTotal, countRenderedVisible, deriveKidsByParent, dragAutoScrollStep, effectiveTitleOf, filterShapeFromSaved, filterSnapshotOf, foldBranches, foldOrphanSubagents, foldSubagents, kidsBadgeA11y, matchWorkspaceFilter, MENU_ICON_KEYS, noticeToastPlan, openSubagentToast, overflowPlan, overlayStarred, pathTail, STAR_PATH, remainingRows, sessionForNodes, shortId, shouldHideEmptyGroup, sidebarWatchNeedsRebind, STAR_ICON_KEYS, starMenuIconKey, starMenuLabel, starredOf, subRowLabel, subRowStaggerMs, subTreeHasColdTitle, subTreeWarming, tagDeleteConfirm, titleBackfillDecision, toastDurationFor, unreadMenuIconKey, workspaceForNodes, WS_GONE, WS_UNGROUPED } from './logic.js'
 
 export const inject = ['slots']
 
@@ -3365,6 +3365,7 @@ function installSidebarSessionMenuAug(ctx) {
         return [{
           id: 'toggle',
           label: marked ? '标记已读' : '标记未读',
+          icon: { key: unreadMenuIconKey(marked) },
           run: () => { dsmToggleManual(id) },
         }]
       },
@@ -3418,6 +3419,7 @@ function installSidebarSessionMenuAug(ctx) {
         const disabled = (reason) => [{
           id: 'move',
           label: '移动会话',
+          icon: { key: MENU_ICON_KEYS.move },
           afterContent: true,
           disabled: true,
           ...(reason ? { failureLabel: reason } : {}),
@@ -3433,6 +3435,7 @@ function installSidebarSessionMenuAug(ctx) {
         return [{
           id: 'move',
           label: '移动会话',
+          icon: { key: MENU_ICON_KEYS.move },
           afterContent: true,
           children: snap.workspaces.map((w) => {
             const name = w.title || pathName(w.path) || w.workspaceId
@@ -3467,6 +3470,7 @@ function installSidebarSessionMenuAug(ctx) {
       resolve: ({ sessionId }) => [{
         id: 'delete',
         label: '删除会话',
+        icon: { key: MENU_ICON_KEYS.delete },
         afterContent: true,
         danger: true,
         run: () => { openDeleteConfirm(String(sessionId)) },
@@ -3477,34 +3481,69 @@ function installSidebarSessionMenuAug(ctx) {
     dataMenusRegistered = true
   }
   // 数据化菜单项默认没有图标，而官方项（置顶 / 重命名 / 分叉 / 复制 / 归档）都带前置 glyph。
-  // 这里给「收藏」注册同款星标：未收藏空心、已收藏实心，形状与设置面板的星标一致。
-  const dsmStarMenuIcon = (filled) => function DsmStarMenuIcon() {
+  // 统一在这里一次性注册全部插件菜单图标，形状与老宿主 DOM 注入路径保持一致；
+  // 无状态组件 + 单次 slots.inject 注册，打开菜单时零额外计算。
+  const makeMenuIcon = (renderChildren, filled = false) => function DsmMenuIcon() {
     return (
       <svg
         width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" focusable="false"
         fill={filled ? 'currentColor' : 'none'} stroke="currentColor"
         strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"
       >
-        <path d={STAR_PATH} />
+        {renderChildren()}
       </svg>
     )
   }
-  const registerStarMenuIcons = () => {
+  const DsmStarOffIcon = makeMenuIcon(() => <path d={STAR_PATH} />, false)
+  const DsmStarOnIcon = makeMenuIcon(() => <path d={STAR_PATH} />, true)
+  const DsmMarkUnreadIcon = makeMenuIcon(() => (
+    <>
+      <circle cx="12" cy="12" r="8" />
+      <circle cx="12" cy="12" r="3" fill="currentColor" stroke="none" />
+    </>
+  ))
+  const DsmMarkReadIcon = makeMenuIcon(() => (
+    <>
+      <circle cx="12" cy="12" r="8" />
+      <path d="M9 12.2l2 2 4-4" />
+    </>
+  ))
+  const DsmMoveSessionIcon = makeMenuIcon(() => (
+    <>
+      <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+      <path d="M12 11v4" />
+      <path d="M10 13l2 2 2-2" />
+    </>
+  ))
+  const DsmDeleteSessionIcon = makeMenuIcon(() => (
+    <>
+      <path d="M4 7h16" />
+      <path d="M10 11v6" />
+      <path d="M14 11v6" />
+      <path d="M6 7l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13" />
+      <path d="M9 7V4h6v3" />
+    </>
+  ))
+  const registerMenuIcons = () => {
     // 插件头部已声明 inject: ['slots']；宿主若真没有这个 keyed slot，菜单项只是少一个
     // 前置图标，文案与动作照常，不必也不能在注册期提前判断（inject 的回调是「声明
     // 活时才跑」，返回值证明不了图标是否出现）。
     try {
       ctx.effect(() => ctx.slots.inject('contextMenu.icon', function* () {
-        yield ctx.slots.register({ name: 'contextMenu.icon', key: STAR_ICON_KEYS.off }, dsmStarMenuIcon(false))
-        yield ctx.slots.register({ name: 'contextMenu.icon', key: STAR_ICON_KEYS.on }, dsmStarMenuIcon(true))
-      }), 'dsm: star menu icon')
+        yield ctx.slots.register({ name: 'contextMenu.icon', key: MENU_ICON_KEYS.starOff }, DsmStarOffIcon)
+        yield ctx.slots.register({ name: 'contextMenu.icon', key: MENU_ICON_KEYS.starOn }, DsmStarOnIcon)
+        yield ctx.slots.register({ name: 'contextMenu.icon', key: MENU_ICON_KEYS.markUnread }, DsmMarkUnreadIcon)
+        yield ctx.slots.register({ name: 'contextMenu.icon', key: MENU_ICON_KEYS.markRead }, DsmMarkReadIcon)
+        yield ctx.slots.register({ name: 'contextMenu.icon', key: MENU_ICON_KEYS.move }, DsmMoveSessionIcon)
+        yield ctx.slots.register({ name: 'contextMenu.icon', key: MENU_ICON_KEYS.delete }, DsmDeleteSessionIcon)
+      }), 'dsm: menu icons')
     } catch (e) { /* 无该插槽：降级为不带图标 */ }
   }
   const activateDataMenus = () => {
     const svc = contextMenuSvc()
     if (!svc || typeof svc.register !== 'function' || typeof ctx.effect !== 'function') return false
     try { registerDataMenus(svc) } catch (e) { return false }
-    registerStarMenuIcons()
+    registerMenuIcons()
     // 预热门控：第一次打开 ⋯ 菜单就能直接拿到工作区子菜单，不必等一次往返。
     warmMenuSnapshot()
     dsmReportMenuMode('contextMenus')

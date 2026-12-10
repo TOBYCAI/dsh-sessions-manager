@@ -42,8 +42,19 @@ export function starMenuLabel(starred) {
 // 星形几何只此一份：面板/菜单/老宿主 DOM 注入三条路径共用同一条 path。
 export const STAR_PATH = 'M12 3.6l2.55 5.3 5.85.8-4.28 4.1 1.03 5.8L12 16.9l-5.15 2.7 1.03-5.8-4.28-4.1 5.85-.8z'
 export const STAR_ICON_KEYS = { off: 'dsm.star', on: 'dsm.star-on' }
+export const MENU_ICON_KEYS = {
+  starOff: STAR_ICON_KEYS.off,
+  starOn: STAR_ICON_KEYS.on,
+  markUnread: 'dsm.mark-unread',
+  markRead: 'dsm.mark-read',
+  move: 'dsm.move-session',
+  delete: 'dsm.delete-session',
+}
 export function starMenuIconKey(starred) {
   return starred ? STAR_ICON_KEYS.on : STAR_ICON_KEYS.off
+}
+export function unreadMenuIconKey(marked) {
+  return marked ? MENU_ICON_KEYS.markRead : MENU_ICON_KEYS.markUnread
 }
 
 // 菜单快照 = 服务端集合 + 本地刚写过的状态。刷新请求可能在写入之前发出、之后返回，

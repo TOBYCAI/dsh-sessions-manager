@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { aliveSessionCount, applyTagFilter, ascBranchTime, authoritativeTitleForFirstPaint, branchTimeKey, canDropOnWorkspace, collapsedVisibleTotal, countRenderedVisible, dragAutoScrollStep, effectiveTitleOf, filterShapeFromSaved, filterSnapshotOf, foldBranches, foldOrphanSubagents, foldSubagents, matchWorkspaceFilter, moveNoticeText, noticeToastPlan, openSubagentToast, overflowPlan, pathTail, remainingRows, sessionForNodes, shortId, shouldHideEmptyGroup, STAR_ICON_KEYS, starMenuIconKey, overlayStarred, starMenuLabel, starredOf, tagDeleteConfirm, titleBackfillDecision, TOAST_MAX_MS, TOAST_MIN_MS, toastDurationFor, workspaceForNodes, WS_GONE, WS_UNGROUPED } from '../src/client/logic.js'
+import { aliveSessionCount, applyTagFilter, ascBranchTime, authoritativeTitleForFirstPaint, branchTimeKey, canDropOnWorkspace, collapsedVisibleTotal, countRenderedVisible, dragAutoScrollStep, effectiveTitleOf, filterShapeFromSaved, filterSnapshotOf, foldBranches, foldOrphanSubagents, foldSubagents, matchWorkspaceFilter, moveNoticeText, noticeToastPlan, openSubagentToast, overflowPlan, pathTail, remainingRows, sessionForNodes, shortId, shouldHideEmptyGroup, STAR_ICON_KEYS, starMenuIconKey, MENU_ICON_KEYS, unreadMenuIconKey, overlayStarred, starMenuLabel, starredOf, tagDeleteConfirm, titleBackfillDecision, TOAST_MAX_MS, TOAST_MIN_MS, toastDurationFor, workspaceForNodes, WS_GONE, WS_UNGROUPED } from '../src/client/logic.js'
 
 test('authoritative title only corrects the first cold paint', () => {
   assert.equal(authoritativeTitleForFirstPaint({ firstPaint: true, rendered: '旧 header', authoritative: '最新标题' }), '最新标题')
@@ -85,6 +85,14 @@ test('starMenuIconKey maps starred state onto the registered icon keys', () => {
   assert.equal(starMenuIconKey(false), STAR_ICON_KEYS.off)
   assert.equal(starMenuIconKey(undefined), STAR_ICON_KEYS.off)
   assert.notEqual(STAR_ICON_KEYS.on, STAR_ICON_KEYS.off)
+})
+
+test('unreadMenuIconKey maps marked state onto distinct icon keys and all MENU_ICON_KEYS are unique', () => {
+  assert.equal(unreadMenuIconKey(true), MENU_ICON_KEYS.markRead)
+  assert.equal(unreadMenuIconKey(false), MENU_ICON_KEYS.markUnread)
+  assert.equal(unreadMenuIconKey(undefined), MENU_ICON_KEYS.markUnread)
+  const values = Object.values(MENU_ICON_KEYS)
+  assert.equal(new Set(values).size, values.length)
 })
 
 test('overlayStarred keeps local writes inside the window and drops stale ones', () => {

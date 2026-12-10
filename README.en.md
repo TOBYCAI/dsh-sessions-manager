@@ -60,7 +60,7 @@ Uninstalling the plugin never modifies or deletes your session logs. Any session
 
 ### Session `⋯` Menu
 
-Alongside DSH's built-in actions (Pin, Rename, Fork, Copy Session ID, Archive), four new actions are inserted in order of impact:
+Alongside DSH's built-in actions (Pin, Rename, Fork, Copy Session ID, Archive), four new actions are inserted in order of impact. Each carries a leading icon matching the stroke weight and size of the built-in items, without adding row height:
 
 - **Mark unread** (top): Turns the session's status dot blue. The mark clears automatically when you open the session, or you can click the blue dot directly to dismiss it.
 - **Star / Unstar**: Synced with the star toggle in the Settings panel using the same local index (menu state refreshes within 30 seconds).
