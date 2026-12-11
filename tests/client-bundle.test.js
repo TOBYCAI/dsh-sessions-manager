@@ -148,3 +148,27 @@ test('SIDEBAR_AUG_CSS keeps .dsm-tag hover/focus-only and unifies tag radius to 
   assert.ok(panelCss.body.includes('.archv-stamp{') && panelCss.body.includes('border-radius:var(--dsm-radius-tag)'))
   assert.ok(panelCss.body.includes('.sess-fbtn{') && !panelCss.body.includes('.sess-fbtn{appearance:none;min-height:30px;padding:0 12px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);border-radius:999px'))
 })
+
+test('reduced-motion blocks come after every animation/transition they disable', () => {
+  // v3.9.5 的事故：降级块写在模板中段，.mv-sheet / .dtl-sheet / .more-menu /
+  // .dlg-backdrop / .dlg 的 animation 声明在它后面，同特异性下后者胜出，
+  // reduced-motion 对这五个弹层不生效。降级块必须压在各自模板的最后。
+  for (const t of cssTemplates()) {
+    const rm = t.body.lastIndexOf('@media (prefers-reduced-motion:reduce)')
+    if (rm < 0) continue
+    const after = t.body.slice(rm)
+    // 降级块自身之后不允许再出现任何 animation:/transition: 声明
+    const blockEnd = after.indexOf('}') === -1 ? after.length : (() => {
+      // 媒体块内还有嵌套 {}，找到配平的收尾
+      let depth = 0
+      for (let i = after.indexOf('{'); i < after.length; i++) {
+        if (after[i] === '{') depth++
+        else if (after[i] === '}') { depth--; if (depth === 0) return i + 1 }
+      }
+      return after.length
+    })()
+    const tail = after.slice(blockEnd)
+    assert.equal(/animation\s*:/.test(tail), false, `${t.name}: 降级块之后还有 animation 声明，会覆盖 animation:none`)
+    assert.equal(/transition\s*:/.test(tail), false, `${t.name}: 降级块之后还有 transition 声明，会覆盖 transition:none`)
+  }
+})

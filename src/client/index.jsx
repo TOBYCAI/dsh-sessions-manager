@@ -165,7 +165,6 @@ body[data-ds-dark-theme] .archv{color-scheme:dark}
 .archv-more-row{display:flex;justify-content:center;padding:8px 0 4px}
 .archv-link-btn{appearance:none;border:none;background:transparent;color:var(--dsw-alias-state-business-primary);font:inherit;font-size:12px;font-weight:500;padding:0 4px;margin-left:8px;cursor:pointer;text-decoration:none}
 .archv-link-btn:hover{text-decoration:underline}
-@media (prefers-reduced-motion:reduce){.archv-skel-card::after{animation:none}.archv-card,.archv-btn,.archv-star,.archv-check,.archv-id,.dsm-kids-toggle,.more-btn,.more-item,.archv-seg-thumb,.archv-seg-btn{transition:none}.archv-star:hover,.archv-star:active,.archv-btn:active:not(:disabled),.dsm-kids-toggle:active,.more-btn:active{transform:none}.archv-status,.archv-spin,.more-menu,.mv-sheet,.dtl-sheet,.dsm-kids,.dlg-backdrop,.dlg,.sess-batch{animation:none}}
 @media (hover:none){.archv-check,.archv-star,.archv-id,.more-btn{opacity:1}}
 @media (max-width:760px){.sess-tools-5{grid-template-columns:repeat(2,minmax(0,1fr))}.sess-tools-5>:first-child{grid-column:1/-1}}
 @media (max-width:640px){.archv-seg{margin-left:0;width:100%}.archv-seg-btn{flex:1;min-height:32px;padding:0 8px}.archv-check,.archv-star,.archv-id,.more-btn{opacity:1}.archv-card{flex-direction:column;align-items:stretch;gap:10px}.archv-actions{justify-content:flex-end}.sess-tools,.sess-tools-4,.sess-tools-5{grid-template-columns:1fr}.sess-fbtn,.archv-btn{min-height:40px}.archv-star{width:30px;height:30px}.archv-star svg{width:22px;height:22px}.dsm-kids{margin-left:10px}.archv-titlerow{flex-wrap:wrap}.dsm-kid-row{flex-wrap:wrap}.dsm-kid-acts{margin-left:0}}
@@ -242,6 +241,10 @@ body[data-ds-dark-theme] .archv{color-scheme:dark}
 .dsm-fbar select{appearance:none;min-height:24px;padding:0 6px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsm-radius-ctl);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);font-size:11px;font-family:inherit;max-width:12em}
 .dsm-fbar input{box-sizing:border-box;min-width:9em;min-height:24px;padding:0 8px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsm-radius-ctl);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font-size:11px;font-family:inherit}
 @media (max-width:640px){.dsm-fbar{margin-left:0;width:100%;justify-content:flex-end}.dsm-tag-acts{margin-left:auto;flex-wrap:wrap;justify-content:flex-end}}
+/* 降级块必须放在模板最后：同特异性下后写的 animation/transition 会覆盖先写的
+   animation:none（v3.9.5 里 .mv-sheet/.dtl-sheet/.more-menu/.dlg-backdrop/.dlg
+   的动画声明在旧位置之后，reduced-motion 对它们不生效）。新增动画后不要往前挪。 */
+@media (prefers-reduced-motion:reduce){.archv-skel-card::after{animation:none}.archv-card,.archv-btn,.archv-star,.archv-check,.archv-id,.dsm-kids-toggle,.more-btn,.more-item,.archv-seg-thumb,.archv-seg-btn{transition:none}.archv-star:hover,.archv-star:active,.archv-btn:active:not(:disabled),.dsm-kids-toggle:active,.more-btn:active{transform:none}.archv-status,.archv-spin,.more-menu,.mv-sheet,.dtl-sheet,.dsm-kids,.dlg-backdrop,.dlg,.sess-batch{animation:none}}
 `
 
 function fmtDate(iso) {
