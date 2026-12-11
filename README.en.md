@@ -80,7 +80,7 @@ You can drag any session row directly onto a target workspace header in the side
 
 DSH's native sidebar hides subagent sessions by design. Using official header metadata (`origin: 'subagent'`, `parentSession`, `delegationDepth`), the plugin surfaces this hierarchy in place:
 
-- **Subagent folding**: Selecting or hovering a parent session reveals a `▸ N` badge (`N` = subagent count). Clicking expands indented subagent rows underneath; clicking a child opens it via DSH's official API. Deleting a subagent updates the count automatically.
+- **Subagent folding**: Selecting or hovering a parent session reveals a `▸ N` badge (`N` = subagent count). Clicking expands indented subagent rows underneath; clicking a child opens it via DSH's official API. Deleting a subagent updates the count automatically. The inline `子代理` tag only appears on hover or keyboard focus, so the row stays as plain as a native session at rest.
 - **Fork badges**: Forked sessions display a green `⑂ 分支` badge; hover to inspect the source session.
 - **Cold-start title loading**: On `0.2.2+`, titles are read from the host's persisted projection cache (header-only, zero log I/O). Cache misses are warmed in batches in the background using skeleton placeholders until resolved. Genuinely untitled sessions display as `未命名 · <short id>`, with the full ID shown on hover.
 
@@ -101,12 +101,12 @@ The plugin preserves DSH's four native status indicators (`StateDot` for running
 ### Views, Search & Filtering
 
 - **Views**: **All**, **Active**, and **Archived** stay pinned at the top; **Starred**, **Empty**, and **Recycle Bin** tuck behind an expandable toggle at the end of the bar (staying expanded when selected).
-- **Search & Filters**: Search across session titles, IDs, and workspace names, and sort by creation time or title. Beyond real workspaces, the workspace filter includes two virtual groups: **未分组 (Ungrouped)** for sessions without a workspace, and **工作区已删 (Deleted Workspace)** for sessions whose directory no longer exists.
-- **Summary Line**: Displays the exact count of visible sessions and folded subagents at the top of the list.
+- **Search & Filters**: The search box takes the whole first row (titles, IDs, and workspace names, with `Esc` to clear), and the four dropdowns below it split the width evenly: **Workspace**, **Tag**, **Sort**, and **Grouping**. Beyond real workspaces, the workspace filter includes two virtual groups: **未分组 (Ungrouped)** for sessions without a workspace, and **工作区已删 (Deleted Workspace)** for sessions whose directory no longer exists.
+- **Summary Line**: Displays the exact count of visible sessions and folded subagents at the top of the list, with a one-click **Reset filters** link whenever a filter is active and a lightweight **Select all** link while nothing is selected.
 
 ### Lineage Grouping vs. Flat View
 
-The **Grouping** selector supports two modes:
+The **Grouping** selector at the end of the filter row supports two modes:
 
 - **Lineage** (default): Nests subagents beneath their parent sessions and groups forks from the same origin under a `▸ N 分支` header.
   - Branch groups sort chronologically (oldest first), while the source parent remains in place.
@@ -131,7 +131,7 @@ Two export options are available at the bottom:
 
 ### Batch Operations
 
-Selecting one or more sessions pins a sticky action bar to the top of the panel for **Archive**, **Restore**, **Delete (to Recycle Bin)**, and **Move**.
+Selecting one or more sessions (hold `Shift` and click to select a range) expands a sticky action bar at the top of the panel for **Archive**, **Restore**, **Delete (to Recycle Bin)**, and **Move**.
 
 - **Select all** only targets visible, individually checkable top-level rows—never hidden subagents or virtual group headers.
 - **Batch delete** cascades to child subagents by default and reports the exact cascade count in the confirmation dialog.
@@ -145,11 +145,12 @@ Selecting one or more sessions pins a sticky action bar to the top of the panel 
 
 > Stars, tags, and presets are stored locally in plugin-owned indexes under your DSH data directory and do not sync across machines. Purging a session automatically cleans up its star and tag associations.
 
-### Maintenance: Storage Usage & Auto-Archive
+### Maintenance: Storage Usage, Tag Manager & Auto-Archive
 
-Two collapsible maintenance tools sit below the filter bar (collapsed by default so they never slow down initial rendering):
+A continuous segmented control in the top-right of the header holds the maintenance tools. Only one expands at a time, and all start collapsed so they never slow down initial rendering:
 
 - **Storage Usage**: Aggregates log disk usage by workspace with proportional bars and session counts, plus a ranked list of the top 10 largest sessions.
+- **Tag Manager**: Creates, renames, merges, and deletes custom tags in one place.
 - **Auto-Archive**: Automatically archives sessions inactive for 30, 60, or 90 days (disabled by default). The currently active session and starred sessions are protected by default (star protection can be toggled off). Runs lazily at most once per day when opening the panel, with a manual **Check now** trigger.
 
 ---
@@ -174,27 +175,23 @@ At the same time, the plugin marks the session in **DSH's native archive**. This
 ## Screenshots
 
 <details>
-<summary>Expand for the 10 screenshots (sidebar menu / sidebar subagent folding / settings panel / batch move / empty view / auto-archive / storage usage / starred / recycle bin / session details)</summary>
+<summary>Expand for the 8 screenshots (sidebar menu / settings panel / starred / session details / batch move / auto-archive / storage usage / recycle bin)</summary>
 
 ![Sidebar ⋯ menu: mark unread, move session, delete session](assets/screenshot-session-submenu.png)
 
-![Sidebar subagent folding ("▸ N" badge + in-place expansion) and the "⑂ 分支" branch badge](assets/screenshot-session-subagent.png)
-
-![Settings panel "Session Manager" (lineage grouping / empty view / collapsed filters)](assets/screenshot-session-settings.png)
-
-![Batch move sheet and the sticky batch action bar](assets/screenshot-session-multimove.png)
-
-![Empty-sessions view (event-type detection)](assets/screenshot-session-empty.png)
-
-![Auto-archive panel (inline sheet in the maintenance bar)](assets/screenshot-session-autoarch.png)
-
-![Storage analysis (inline sheet in the maintenance bar)](assets/screenshot-session-storage.png)
+![Settings panel "Session Manager" (search and filters, lineage grouping, and the segmented maintenance toolbar)](assets/screenshot-session-settings.png)
 
 ![Starred (favorites) view](assets/screenshot-session-starred.png)
 
-![Recycle bin](assets/screenshot-session-trash.png)
+![Session details: disk usage / stats / tool usage and export](assets/screenshot-session-details.png)
 
-![Session details: disk usage / stats / tool usage](assets/screenshot-session-details.png)
+![Batch move sheet and the sticky batch action bar](assets/screenshot-session-multimove.png)
+
+![Auto-archive panel (segmented control expanded in the header)](assets/screenshot-session-autoarch.png)
+
+![Storage usage analysis (segmented control expanded in the header)](assets/screenshot-session-storage.png)
+
+![Recycle bin (restore and purge)](assets/screenshot-session-trash.png)
 
 </details>
 
