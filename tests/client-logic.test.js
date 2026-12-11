@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { aliveSessionCount, applyTagFilter, ascBranchTime, authoritativeTitleForFirstPaint, branchTimeKey, canDropOnWorkspace, collapsedVisibleTotal, countRenderedVisible, dragAutoScrollStep, effectiveTitleOf, filterShapeFromSaved, filterSnapshotOf, foldBranches, foldOrphanSubagents, foldSubagents, matchWorkspaceFilter, moveNoticeText, noticeToastPlan, openSubagentToast, overflowPlan, pathTail, remainingRows, sessionForNodes, shortId, shouldHideEmptyGroup, STAR_ICON_KEYS, starMenuIconKey, MENU_ICON_KEYS, unreadMenuIconKey, overlayStarred, starMenuLabel, starredOf, tagDeleteConfirm, titleBackfillDecision, TOAST_MAX_MS, TOAST_MIN_MS, toastDurationFor, workspaceForNodes, WS_GONE, WS_UNGROUPED } from '../src/client/logic.js'
+import { aliveSessionCount, applyTagFilter, ascBranchTime, authoritativeTitleForFirstPaint, branchTimeKey, canDropOnWorkspace, collapsedVisibleTotal, countRenderedVisible, dragAutoScrollStep, effectiveTitleOf, filterShapeFromSaved, filterSnapshotOf, foldBranches, foldOrphanSubagents, foldSubagents, matchWorkspaceFilter, moveNoticeText, noticeToastPlan, openSubagentToast, overflowPlan, pathTail, remainingRows, sessionForNodes, shortId, shouldHideEmptyGroup, PANEL_RENDER_STEP, rangeSelectIds, STAR_ICON_KEYS, starMenuIconKey, MENU_ICON_KEYS, unreadMenuIconKey, visibleSlice, overlayStarred, starMenuLabel, starredOf, tagDeleteConfirm, titleBackfillDecision, TOAST_MAX_MS, TOAST_MIN_MS, toastDurationFor, workspaceForNodes, WS_GONE, WS_UNGROUPED } from '../src/client/logic.js'
 
 test('authoritative title only corrects the first cold paint', () => {
   assert.equal(authoritativeTitleForFirstPaint({ firstPaint: true, rendered: '旧 header', authoritative: '最新标题' }), '最新标题')
@@ -988,4 +988,33 @@ test('saved filters round-trip the #29 sentinels without degradation', () => {
     assert.equal(shape.workspace, ws)
     assert.deepEqual(shape.degraded, [])
   }
+})
+
+test('visibleSlice caps long lists and reports remaining count safely', () => {
+  const small = [{ id: 1 }, { id: 2 }]
+  const r1 = visibleSlice(small, PANEL_RENDER_STEP)
+  assert.equal(r1.items, small)
+  assert.equal(r1.hasMore, false)
+  assert.equal(r1.remaining, 0)
+
+  const big = Array.from({ length: 130 }, (_, i) => ({ id: i }))
+  const r2 = visibleSlice(big, 60)
+  assert.equal(r2.items.length, 60)
+  assert.equal(r2.hasMore, true)
+  assert.equal(r2.remaining, 70)
+
+  assert.deepEqual(visibleSlice(null, 0), { items: [], hasMore: false, remaining: 0 })
+})
+
+test('rangeSelectIds selects inclusive selectable rows and skips synthetic heads', () => {
+  const rows = [
+    { sessionId: 's1' },
+    { syntheticRoot: 'gone', sessionId: 'dsm-src:gone' },
+    { sessionId: 's2' },
+    { sessionId: 's3' },
+  ]
+  assert.deepEqual(rangeSelectIds(rows, 's1', 's3'), ['s1', 's2', 's3'])
+  assert.deepEqual(rangeSelectIds(rows, 's3', 's1'), ['s1', 's2', 's3'])
+  assert.deepEqual(rangeSelectIds(rows, 'missing', 's2'), ['s2'])
+  assert.deepEqual(rangeSelectIds(rows, null, 's2'), ['s2'])
 })

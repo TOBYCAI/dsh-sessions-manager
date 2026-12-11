@@ -10,8 +10,8 @@
  * @module dsh-sessions-manager/client
  */
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { aliveSessionCount, applyTagFilter, canDropOnWorkspace, collapsedVisibleTotal, countRenderedVisible, deriveKidsByParent, dragAutoScrollStep, effectiveTitleOf, filterShapeFromSaved, filterSnapshotOf, foldBranches, foldOrphanSubagents, foldSubagents, kidsBadgeA11y, matchWorkspaceFilter, MENU_ICON_KEYS, noticeToastPlan, openSubagentToast, overflowPlan, overlayStarred, pathTail, STAR_PATH, remainingRows, sessionForNodes, shortId, shouldHideEmptyGroup, sidebarWatchNeedsRebind, STAR_ICON_KEYS, starMenuIconKey, starMenuLabel, starredOf, subRowLabel, subRowStaggerMs, subTreeHasColdTitle, subTreeWarming, tagDeleteConfirm, titleBackfillDecision, toastDurationFor, unreadMenuIconKey, workspaceForNodes, WS_GONE, WS_UNGROUPED } from './logic.js'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { aliveSessionCount, applyTagFilter, canDropOnWorkspace, collapsedVisibleTotal, countRenderedVisible, deriveKidsByParent, dragAutoScrollStep, effectiveTitleOf, filterShapeFromSaved, filterSnapshotOf, foldBranches, foldOrphanSubagents, foldSubagents, kidsBadgeA11y, matchWorkspaceFilter, MENU_ICON_KEYS, noticeToastPlan, openSubagentToast, overflowPlan, overlayStarred, PANEL_RENDER_STEP, pathTail, rangeSelectIds, STAR_PATH, remainingRows, sessionForNodes, shortId, shouldHideEmptyGroup, sidebarWatchNeedsRebind, STAR_ICON_KEYS, starMenuIconKey, starMenuLabel, starredOf, subRowLabel, subRowStaggerMs, subTreeHasColdTitle, subTreeWarming, tagDeleteConfirm, titleBackfillDecision, toastDurationFor, unreadMenuIconKey, visibleSlice, workspaceForNodes, WS_GONE, WS_UNGROUPED } from './logic.js'
 
 export const inject = ['slots']
 
@@ -35,12 +35,20 @@ body[data-ds-dark-theme] .archv{color-scheme:dark}
    暗色下也不会出现白底配浅色文字的不可读组合。 */
 .archv option{background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary)}
 .archv{--dsm-radius-tag:9px;--dsm-radius-ctl:9px;--dsm-radius-sheet:10px;--dsm-radius-card:12px;display:flex;flex-direction:column;gap:4px;max-width:800px;padding:8px 2px 28px}
-.archv-head{display:flex;align-items:center;gap:10px;margin:0 0 2px}
+.archv-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 10px}
 .archv-title{font-size:16px;font-weight:650;color:var(--dsw-alias-label-primary);letter-spacing:-0.01em;margin:0}
-.archv-stamp{font-size:11px;font-weight:500;color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l1);border-radius:999px;padding:2px 8px;white-space:nowrap;cursor:pointer;transition:color .15s ease,border-color .15s ease}
+.archv-stamp{font-size:11px;font-weight:500;color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l1);border-radius:var(--dsm-radius-tag);padding:2px 8px;white-space:nowrap;cursor:pointer;transition:color .15s ease,border-color .15s ease}
 .archv-stamp:hover{color:var(--dsw-alias-label-primary);border-color:var(--dsw-alias-border-l3)}
-.archv-count{font-size:11px;font-weight:600;color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l2);border-radius:999px;padding:1px 8px;flex:none}
-.archv-sub{font-size:12px;line-height:1.55;color:var(--dsw-alias-label-tertiary);margin:0 0 12px;max-width:64ch}
+.archv-count{font-size:11px;font-weight:600;color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsm-radius-tag);padding:1px 8px;flex:none}
+.archv-seg{position:relative;display:inline-flex;align-items:center;margin-left:auto;padding:3px;border-radius:11px;background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l2);max-width:100%;overflow-x:auto;scrollbar-width:none}
+.archv-seg::-webkit-scrollbar{display:none}
+.archv-seg-thumb{position:absolute;top:3px;bottom:3px;left:0;border-radius:8px;background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l2);box-shadow:0 1px 3px rgb(0 0 0/.12),0 1px 1px rgb(0 0 0/.06);pointer-events:none;opacity:0;transition:transform .24s cubic-bezier(.32,.72,0,1),width .24s cubic-bezier(.32,.72,0,1),opacity .16s ease}
+.archv-seg-btn{position:relative;z-index:1;appearance:none;display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:26px;padding:0 11px;border:none;border-radius:8px;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:11.5px;font-weight:500;white-space:nowrap;cursor:pointer;transition:color .16s ease}
+.archv-seg-btn:hover:not(:disabled){color:var(--dsw-alias-label-primary)}
+.archv-seg-btn-on,.archv-seg-btn-on:hover:not(:disabled){color:var(--dsw-alias-label-primary);font-weight:600}
+.archv-seg-btn:disabled{opacity:.45;cursor:default}
+.archv-seg-dot{width:5px;height:5px;border-radius:50%;background:var(--dsw-alias-state-business-primary);flex:none}
+.archv-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
 .archv-err{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;border:1px solid color-mix(in srgb,var(--dsw-alias-state-error-primary) 40%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 8%,transparent);border-radius:var(--dsm-radius-sheet);color:var(--dsw-alias-state-error-primary);font-size:12px;margin-bottom:10px}
 .archv-errretry{appearance:none;border:1px solid color-mix(in srgb,var(--dsw-alias-state-error-primary) 45%,transparent);background:transparent;color:inherit;border-radius:8px;padding:4px 10px;font-size:11px;cursor:pointer;flex:none}
 .sess-fwrap{margin:0 0 12px}
@@ -50,7 +58,7 @@ body[data-ds-dark-theme] .archv{color-scheme:dark}
    max-width 过渡做横向滑出动画，overflow 裁剪回缩过程。 */
 .sess-fmore{display:inline-flex;align-items:center;gap:6px;max-width:0;opacity:0;overflow:hidden;white-space:nowrap;transform:translateX(-8px);visibility:hidden;transition:max-width .22s ease,opacity .18s ease,transform .22s ease,visibility 0s .22s}
 .sess-fwrap.sess-fmore-open .sess-fmore,.sess-fwrap.sess-fsec-on .sess-fmore{max-width:30em;opacity:1;transform:none;visibility:visible;transition:max-width .22s ease,opacity .18s ease,transform .22s ease}
-.sess-farrow{appearance:none;display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border:none;background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer;flex:none;padding:0;opacity:0;pointer-events:none;transition:opacity .18s ease,color .18s ease}
+.sess-farrow{appearance:none;display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border:none;background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer;flex:none;padding:0;opacity:.45;pointer-events:auto;transition:opacity .18s ease,color .18s ease}
 /* 箭头默认紧跟三个主 tab 右边（悬停筛选行才浮现）；展开组撑开后把它推到
    行尾。无外圈底色，只渲染 svg 本体。隐藏态用 pointer-events:none 挡住
    误点；展开态（含选中低频分类的兜底）常驻——收起入口不能消失。 */
@@ -58,20 +66,21 @@ body[data-ds-dark-theme] .archv{color-scheme:dark}
 .sess-farrow:hover{color:var(--dsw-alias-label-primary)}
 .sess-farrow svg{display:block;transition:transform .22s ease}
 .sess-fwrap.sess-fmore-open .sess-farrow svg,.sess-fwrap.sess-fsec-on .sess-farrow svg{transform:rotate(180deg)}
-.sess-fbtn{appearance:none;min-height:30px;padding:0 12px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);border-radius:999px;font-size:12px;font-weight:500;cursor:pointer}
+.sess-fbtn{appearance:none;min-height:30px;padding:0 12px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);border-radius:var(--dsm-radius-tag);font-size:12px;font-weight:500;cursor:pointer}
 .sess-fbtn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
 .sess-fbtn-on{background:var(--dsw-alias-interactive-bg-active);color:var(--dsw-alias-label-primary);border-color:var(--dsw-alias-border-l3)}
 .sess-tools{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin:0 0 8px}
 .sess-tools-4{grid-template-columns:repeat(auto-fit,minmax(132px,1fr))}
-/* T4 起搜索行有 5 个字段（搜索/工作区/标签/排序/分组）：固定 5 列 + minmax(0,1fr)
-   一行排满——auto-fit(minmax(124px,…)) 在面板宽度不足 5×124+gap 时会把最后
-   一列挤到第二行（分组孤行）。minmax(0,1fr) 允许列均分收缩，select/input
-   各自截断；<640px 仍由下方断点收成单列。 */
-.sess-tools-5{grid-template-columns:repeat(5,minmax(0,1fr))}
-.dsm-kids{display:flex;flex-direction:column;gap:6px;margin:10px 0 2px;margin-left:43px;padding-left:10px;border-left:2px solid var(--dsw-alias-border-l3)}
+/* T4 起搜索行有 5 个字段（搜索/工作区/标签/排序/分组）：搜索框独占首行铺满，
+   4 个下拉筛选均分第二行（4 列各得充裕宽度，避免「分组」等短下拉被挤截断）；
+   <=760px 折成 2×2，<=640px 收成单列。 */
+.sess-tools-5{grid-template-columns:repeat(4,minmax(0,1fr))}
+.sess-tools-5>:first-child{grid-column:1/-1}
+.dsm-kids{display:flex;flex-direction:column;gap:6px;margin:10px 0 2px;margin-left:43px;padding-left:10px;border-left:2px solid var(--dsw-alias-border-l3);animation:archv-sheet-in .14s ease-out}
 .dsm-kid .dsm-kids{margin-left:8px;margin-top:6px}
-.dsm-kids-toggle{appearance:none;min-height:22px;padding:0 9px;border:1px solid color-mix(in srgb,var(--dsw-alias-state-business-primary) 40%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 10%,transparent);color:var(--dsw-alias-state-business-primary);border-radius:var(--dsm-radius-tag);font:inherit;font-size:11px;font-weight:500;cursor:pointer;flex:none;white-space:nowrap}
+.dsm-kids-toggle{appearance:none;min-height:22px;padding:0 9px;border:1px solid color-mix(in srgb,var(--dsw-alias-state-business-primary) 40%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 10%,transparent);color:var(--dsw-alias-state-business-primary);border-radius:var(--dsm-radius-tag);font:inherit;font-size:11px;font-weight:500;cursor:pointer;flex:none;white-space:nowrap;transition:background-color .14s ease,transform .1s ease}
 .dsm-kids-toggle:hover{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 18%,transparent)}
+.dsm-kids-toggle:active{transform:scale(.96)}
 .dsm-src-head{display:flex;align-items:center;gap:8px;padding:5px 9px;border:1px dashed var(--dsw-alias-border-l3);border-radius:var(--dsm-radius-ctl);font-size:12px;color:var(--dsw-alias-label-secondary)}
 .dsm-src-head .dsm-src-name{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dsm-kid{display:flex;flex-direction:column;gap:6px;min-width:0}
@@ -80,20 +89,23 @@ body[data-ds-dark-theme] .archv{color-scheme:dark}
 .dsm-kid-meta{font-size:11px;color:var(--dsw-alias-label-tertiary);flex:none;white-space:nowrap}
 .dsm-kid-acts{display:flex;align-items:center;gap:6px;flex:none;margin-left:auto}
 .dsm-kid-acts .archv-btn{min-height:26px;padding:0 9px;font-size:11px}
-.sess-field{display:flex;flex-direction:column;gap:5px;min-width:0}
+.sess-field{display:flex;flex-direction:column;gap:0;min-width:0;position:relative}
 .sess-field label{font-size:11px;font-weight:600;color:var(--dsw-alias-label-secondary)}
-.sess-field input,.sess-field select{box-sizing:border-box;width:100%;min-height:36px;padding:0 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsm-radius-ctl);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px}
-.sess-results{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:11px;color:var(--dsw-alias-label-tertiary);margin:0 0 4px}
+.sess-field input,.sess-field select{box-sizing:border-box;width:100%;min-height:34px;padding:0 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsm-radius-ctl);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px}
+.sess-results{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:11px;color:var(--dsw-alias-label-tertiary);margin:0 0 6px}
 /* T4 后计数行右侧挂了「保存筛选」控件组，正文独占左侧可收缩。 */
 .sess-results-main{flex:1 1 auto;min-width:0}
 .archv button:focus-visible,.archv input:focus-visible,.archv select:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}
-.sess-batch{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 2px 4px;margin-bottom:4px}
-/* issue #7：勾选后批量操作栏吸顶——列表再长，操作按钮也一直在手边。 */
-.sess-batch-pin{position:sticky;top:0;z-index:30;margin:0 -2px 4px;padding:8px 4px 6px;background:var(--dsw-alias-bg-layer-1);border-bottom:1px solid var(--dsw-alias-border-l2);box-shadow:0 6px 14px rgb(0 0 0/.08)}
+.sess-batch{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 2px;margin-bottom:4px;border-bottom:1px solid transparent;transition:background-color .15s ease,border-color .15s ease;animation:archv-sheet-in .14s ease-out}
+/* issue #7：勾选后批量操作栏吸顶——列表再长，操作按钮也一直在手边；保持同边距与细底线，避免整块浮起和跳动。 */
+.sess-batch-pin{position:sticky;top:0;z-index:30;background:color-mix(in srgb,var(--dsw-alias-bg-layer-1) 88%,transparent);backdrop-filter:blur(10px);border-bottom-color:var(--dsw-alias-border-l1)}
 .sess-btntext{font-size:12px;color:var(--dsw-alias-label-tertiary);flex:none}
-.archv-list{display:flex;flex-direction:column;gap:8px}
+.sess-batch-pin .sess-btntext{color:var(--dsw-alias-label-primary);font-weight:500}
+.archv-list{display:flex;flex-direction:column;gap:9px}
 .archv-card{display:flex;flex-direction:column;align-items:stretch;gap:0;padding:12px 14px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsm-radius-card);background:var(--dsw-alias-bg-layer-2);transition:border-color .15s ease,background-color .15s ease}
 .archv-card:hover{border-color:var(--dsw-alias-border-l4)}
+.archv-card-sel{border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 55%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 4%,var(--dsw-alias-bg-layer-2))}
+.archv-card-sel:hover{border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 75%,transparent)}
 .archv-card-exp{border-color:var(--dsw-alias-border-l4);background:var(--dsw-alias-bg-layer-1)}
 .archv-row{display:flex;align-items:center;gap:14px;width:100%;min-width:0}
 .archv-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}
@@ -110,21 +122,24 @@ body[data-ds-dark-theme] .archv{color-scheme:dark}
    分支（绿）/空白（灰），名字超长省略号；+N 计数 chip 中性色。 */
 .dsm-tagchip{display:inline-flex;align-items:center;flex:none;max-width:9em;min-height:22px;padding:0 8px;border:1px solid color-mix(in srgb,var(--dsw-alias-state-warn-primary,#EAB308) 45%,transparent);border-radius:var(--dsm-radius-tag);background:color-mix(in srgb,var(--dsw-alias-state-warn-primary,#EAB308) 10%,transparent);color:var(--dsw-alias-label-secondary);font-size:11px;font-weight:500;line-height:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dsm-tagchip-more{max-width:none;color:var(--dsw-alias-label-tertiary);border-color:var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1)}
-.archv-id{appearance:none;border:none;background:none;padding:0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10.5px;color:var(--dsw-alias-label-tertiary);flex:none;margin-left:auto;white-space:nowrap;cursor:pointer;transition:color .12s ease}
+.archv-id{appearance:none;border:none;background:none;padding:0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10.5px;color:var(--dsw-alias-label-tertiary);flex:none;margin-left:auto;white-space:nowrap;cursor:pointer;opacity:.6;transition:color .12s ease,opacity .14s ease}
 .archv-id:hover{color:var(--dsw-alias-label-secondary)}
-.archv-id-copied{color:var(--dsw-alias-state-business-primary)}
+.archv-id-copied{color:var(--dsw-alias-state-business-primary);opacity:1}
 .archv-dot{color:var(--dsw-alias-border-l3);flex:none}
-.archv-check{width:15px;height:15px;accent-color:var(--dsw-alias-state-business-primary);flex:none;cursor:pointer}
-.archv-star{appearance:none;width:22px;height:22px;flex:none;display:inline-flex;align-items:center;justify-content:center;border:none;background:0 0;padding:0;line-height:0;color:var(--dsw-alias-label-tertiary);cursor:pointer;border-radius:50%;transition:color .15s ease,transform .12s ease}
+.archv-check{width:15px;height:15px;accent-color:var(--dsw-alias-state-business-primary);flex:none;cursor:pointer;opacity:.38;transition:opacity .14s ease}
+.archv-star{appearance:none;width:22px;height:22px;flex:none;display:inline-flex;align-items:center;justify-content:center;border:none;background:0 0;padding:0;line-height:0;color:var(--dsw-alias-label-tertiary);cursor:pointer;border-radius:50%;opacity:.35;transition:color .15s ease,transform .12s ease,opacity .14s ease}
 .archv-star:hover{background:0 0;color:var(--dsw-alias-label-secondary);transform:scale(1.12)}
 .archv-star:active{transform:scale(.92)}
+.archv-card:hover .archv-check,.archv-card:focus-within .archv-check,.archv-check:checked,.archv-card:hover .archv-star,.archv-card:focus-within .archv-star,.archv-card:hover .archv-id,.archv-card:focus-within .archv-id,.archv-card:hover .more-btn,.archv-card:focus-within .more-btn,.more-btn[aria-expanded="true"]{opacity:1}
 .archv-star svg{fill:none;stroke:currentColor;stroke-width:1.5;stroke-linejoin:round;stroke-linecap:round;display:block}
-.archv-star-on,.archv-star-on:hover{color:var(--dsw-alias-state-business-primary)}
+.archv-star-on,.archv-star-on:hover{color:var(--dsw-alias-state-business-primary);opacity:1}
 .archv-star-on svg{fill:currentColor}
 .archv-body{flex:1;min-width:0;display:flex;align-items:center;gap:12px}
 .archv-actions{display:flex;gap:8px;flex:none;flex-wrap:nowrap;justify-content:flex-end}
-.archv-btn{appearance:none;min-height:32px;padding:0 12px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);border-radius:var(--dsm-radius-ctl);font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:6px;text-align:center;transition:background-color .15s ease,border-color .15s ease,color .15s ease}
+.archv-btn{appearance:none;min-height:32px;padding:0 12px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);border-radius:var(--dsm-radius-ctl);font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:6px;text-align:center;transition:background-color .15s ease,border-color .15s ease,color .15s ease,transform .1s ease}
 .archv-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+.archv-btn:active:not(:disabled){transform:scale(.98)}
+.archv-btn-on,.archv-btn-on:hover:not(:disabled){border-color:var(--dsw-alias-state-business-primary);background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 10%,var(--dsw-alias-bg-layer-1));color:var(--dsw-alias-state-business-primary)}
 .archv-btn:disabled{opacity:.5;cursor:default}
 .archv-del{color:var(--dsw-alias-state-error-primary);border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 45%,transparent)}
 .archv-del:hover:not(:disabled){background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 10%,transparent);color:var(--dsw-alias-state-error-primary)}
@@ -140,11 +155,21 @@ body[data-ds-dark-theme] .archv{color-scheme:dark}
 @keyframes archv-shimmer{100%{transform:translateX(100%)}}
 @keyframes archv-rot{to{transform:rotate(360deg)}}
 @keyframes archv-pop{from{opacity:0;transform:translateX(-50%) translateY(10px)}}
+@keyframes archv-menu-in{from{opacity:0;transform:translateY(-4px) scale(.97)}}
+@keyframes archv-sheet-in{from{opacity:0;transform:translateY(-6px)}}
+@keyframes archv-dlg-in{from{opacity:0;transform:scale(.96)}}
+@keyframes archv-fade-in{from{opacity:0}}
 /* 失败提示用警示色 + 加粗，并停留更久（需要用户读完去做下一步操作）。 */
 .archv-status-err{border-color:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-state-error-primary);font-weight:500}
-@media (prefers-reduced-motion:reduce){.archv-skel-card::after{animation:none}.archv-card,.archv-btn,.archv-star{transition:none}.archv-star:hover,.archv-star:active{transform:none}.archv-status,.archv-spin{animation:none}}
-@media (max-width:640px){.archv-card{flex-direction:column;align-items:stretch;gap:10px}.archv-actions{justify-content:flex-end}.sess-tools,.sess-tools-4,.sess-tools-5{grid-template-columns:1fr}.sess-fbtn,.archv-btn{min-height:40px}.archv-star{width:30px;height:30px}.archv-star svg{width:22px;height:22px}.dsm-kids{margin-left:10px}.archv-titlerow{flex-wrap:wrap}.dsm-kid-row{flex-wrap:wrap}.dsm-kid-acts{margin-left:0}}
-.mv-sheet{width:100%;box-sizing:border-box;display:flex;flex-direction:column;gap:12px;margin-top:12px;padding:14px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsm-radius-sheet);background:var(--dsw-alias-bg-layer-1)}
+.archv button:focus-visible,.archv input:focus-visible,.archv select:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:1px}
+.archv-more-row{display:flex;justify-content:center;padding:8px 0 4px}
+.archv-link-btn{appearance:none;border:none;background:transparent;color:var(--dsw-alias-state-business-primary);font:inherit;font-size:12px;font-weight:500;padding:0 4px;margin-left:8px;cursor:pointer;text-decoration:none}
+.archv-link-btn:hover{text-decoration:underline}
+@media (prefers-reduced-motion:reduce){.archv-skel-card::after{animation:none}.archv-card,.archv-btn,.archv-star,.archv-check,.archv-id,.dsm-kids-toggle,.more-btn,.more-item,.archv-seg-thumb,.archv-seg-btn{transition:none}.archv-star:hover,.archv-star:active,.archv-btn:active:not(:disabled),.dsm-kids-toggle:active,.more-btn:active{transform:none}.archv-status,.archv-spin,.more-menu,.mv-sheet,.dtl-sheet,.dsm-kids,.dlg-backdrop,.dlg,.sess-batch{animation:none}}
+@media (hover:none){.archv-check,.archv-star,.archv-id,.more-btn{opacity:1}}
+@media (max-width:760px){.sess-tools-5{grid-template-columns:repeat(2,minmax(0,1fr))}.sess-tools-5>:first-child{grid-column:1/-1}}
+@media (max-width:640px){.archv-seg{margin-left:0;width:100%}.archv-seg-btn{flex:1;min-height:32px;padding:0 8px}.archv-check,.archv-star,.archv-id,.more-btn{opacity:1}.archv-card{flex-direction:column;align-items:stretch;gap:10px}.archv-actions{justify-content:flex-end}.sess-tools,.sess-tools-4,.sess-tools-5{grid-template-columns:1fr}.sess-fbtn,.archv-btn{min-height:40px}.archv-star{width:30px;height:30px}.archv-star svg{width:22px;height:22px}.dsm-kids{margin-left:10px}.archv-titlerow{flex-wrap:wrap}.dsm-kid-row{flex-wrap:wrap}.dsm-kid-acts{margin-left:0}}
+.mv-sheet{width:100%;box-sizing:border-box;display:flex;flex-direction:column;gap:12px;margin-top:12px;padding:14px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsm-radius-sheet);background:var(--dsw-alias-bg-layer-1);animation:archv-sheet-in .15s ease-out}
 .mv-sheet-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .mv-sheet-title{font-size:13px;font-weight:600;color:var(--dsw-alias-label-primary);margin:0}
 .mv-sheet-close{appearance:none;width:26px;height:26px;color:var(--dsw-alias-label-secondary);background:0 0;border:none;border-radius:7px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;font-size:16px;line-height:1}
@@ -161,7 +186,7 @@ body[data-ds-dark-theme] .archv{color-scheme:dark}
 .mv-browse-row input[type=text]{flex:1;min-width:0}
 .mv-foot{display:flex;justify-content:flex-end;align-items:center;gap:8px;margin-top:2px}
 @media (max-width:640px){.archv-row{flex-wrap:wrap}.mv-sheet{padding:12px}}
-.dtl-sheet{margin-top:12px;padding:14px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsm-radius-sheet);background:var(--dsw-alias-bg-layer-1)}
+.dtl-sheet{margin-top:12px;padding:14px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsm-radius-sheet);background:var(--dsw-alias-bg-layer-1);animation:archv-sheet-in .15s ease-out}
 .dtl-sheet-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .dtl-sheet-title{font-size:13px;font-weight:600;color:var(--dsw-alias-label-primary);margin:0}
 .dtl-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;margin-top:10px}
@@ -180,15 +205,17 @@ body[data-ds-dark-theme] .archv{color-scheme:dark}
 .dtl-filetool{color:var(--dsw-alias-label-tertiary)}
 .dtl-paths{display:flex;flex-direction:column;gap:4px;font-size:11.5px;color:var(--dsw-alias-label-secondary);word-break:break-all}
 .more-wrap{position:relative;flex:none}
-.more-btn{appearance:none;width:28px;height:28px;border:none;border-radius:8px;background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;line-height:1}
+.more-btn{appearance:none;width:28px;height:28px;border:none;border-radius:8px;background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;line-height:1;opacity:.55;transition:background-color .14s ease,color .14s ease,transform .1s ease,opacity .14s ease}
 .more-btn:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
-.more-menu{position:absolute;top:calc(100% + 4px);right:0;z-index:60;min-width:160px;padding:5px;background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l3);border-radius:var(--dsm-radius-sheet);box-shadow:0 10px 32px rgb(0 0 0/.24);display:flex;flex-direction:column;gap:1px}
-.more-item{appearance:none;display:flex;align-items:center;gap:8px;width:100%;padding:7px 10px;border:none;background:transparent;color:var(--dsw-alias-label-primary);border-radius:7px;font-size:12.5px;cursor:pointer;white-space:nowrap;text-align:left}
+.more-btn:active{transform:scale(.94)}
+.more-menu{position:absolute;top:calc(100% + 4px);right:0;z-index:60;min-width:160px;padding:5px;background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l3);border-radius:var(--dsm-radius-sheet);box-shadow:0 10px 32px rgb(0 0 0/.24);display:flex;flex-direction:column;gap:1px;transform-origin:top right;animation:archv-menu-in .12s cubic-bezier(.16,1,.3,1)}
+.more-item{appearance:none;display:flex;align-items:center;gap:8px;width:100%;padding:7px 10px;border:none;background:transparent;color:var(--dsw-alias-label-primary);border-radius:7px;font-size:12.5px;cursor:pointer;white-space:nowrap;text-align:left;transition:background-color .12s ease,color .12s ease}
 .more-item:hover{background:var(--dsw-alias-interactive-bg-hover)}
+.more-item:disabled{opacity:.42;cursor:default}
 .more-item-danger{color:var(--dsw-alias-state-error-primary)}
 .more-item-danger:hover{background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 10%,transparent);color:var(--dsw-alias-state-error-primary)}
-.dlg-backdrop{position:fixed;inset:0;z-index:80;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:16px}
-.dlg{width:min(420px,92vw);background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l3);border-radius:14px;padding:18px;box-shadow:0 16px 48px rgb(0 0 0/.28);display:flex;flex-direction:column;gap:12px}
+.dlg-backdrop{position:fixed;inset:0;z-index:80;background:rgba(0,0,0,.45);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:16px;animation:archv-fade-in .15s ease-out}
+.dlg{width:min(420px,92vw);background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l3);border-radius:14px;padding:18px;box-shadow:0 16px 48px rgb(0 0 0/.28);display:flex;flex-direction:column;gap:12px;animation:archv-dlg-in .16s cubic-bezier(.16,1,.3,1)}
 .dlg-title{font-size:15px;font-weight:650;color:var(--dsw-alias-label-primary);margin:0}
 .dlg-text{font-size:13px;line-height:1.6;color:var(--dsw-alias-label-secondary);margin:0;word-break:break-all}
 /* issue #18 第 4 条：删除确认框里的「连带子代理」勾选行。与面板其它勾选项
@@ -582,6 +609,10 @@ function SessionPanel({ workspacesSvc }) {
   const storageDirty = useRef(false)
   const menuRef = useRef(null)
   const dialogRef = useRef(null)
+  const [renderLimit, setRenderLimit] = useState(PANEL_RENDER_STEP)
+  const loadMoreRef = useRef(null)
+  const lastCheckedRef = useRef(null)
+  const lastShiftRef = useRef(false)
 
   // 血缘分组（issue #6）：子代理折叠在父会话下。DSH 侧栏按设计不渲染子代理
   // 行（ui-subagent 明文 "omitted from the ordinary sidebar"），本面板是唯一
@@ -631,6 +662,52 @@ function SessionPanel({ workspacesSvc }) {
   const [savedFilters, setSavedFilters] = useState([])
   const [openTags, setOpenTags] = useState(null)      // 展开标签编辑 sheet 的卡片 sessionId
   const [openTagMgr, setOpenTagMgr] = useState(false) // 标签管理 sheet
+  const activeToolIdx = storageOpen ? 0 : openTagMgr ? 1 : aaOpen ? 2 : -1
+  const prevToolIdxRef = useRef(-1)
+  const segRef = useRef(null)
+  const segThumbRef = useRef(null)
+  const segBtnRefs = useRef([null, null, null])
+  useLayoutEffect(() => {
+    const thumb = segThumbRef.current
+    if (!thumb) return
+    const prev = prevToolIdxRef.current
+    prevToolIdxRef.current = activeToolIdx
+    if (activeToolIdx < 0) {
+      thumb.style.opacity = '0'
+      return
+    }
+    const btn = segBtnRefs.current[activeToolIdx]
+    if (!btn) return
+    const place = () => {
+      thumb.style.width = btn.offsetWidth + 'px'
+      thumb.style.transform = 'translateX(' + btn.offsetLeft + 'px)'
+      thumb.style.opacity = '1'
+    }
+    if (prev < 0) {
+      thumb.style.transition = 'none'
+      place()
+      thumb.getBoundingClientRect()
+      thumb.style.transition = ''
+    } else {
+      place()
+    }
+  }, [activeToolIdx, storage, tagDefs.length, aa.settings.inactiveDays, tagsReady])
+  useEffect(() => {
+    const seg = segRef.current
+    if (!seg || activeToolIdx < 0 || typeof ResizeObserver !== 'function') return
+    const ro = new ResizeObserver(() => {
+      const thumb = segThumbRef.current
+      const btn = segBtnRefs.current[activeToolIdx]
+      if (!thumb || !btn) return
+      thumb.style.transition = 'none'
+      thumb.style.width = btn.offsetWidth + 'px'
+      thumb.style.transform = 'translateX(' + btn.offsetLeft + 'px)'
+      thumb.getBoundingClientRect()
+      thumb.style.transition = ''
+    })
+    ro.observe(seg)
+    return () => ro.disconnect()
+  }, [activeToolIdx])
   const [tagBusy, setTagBusy] = useState(null)        // 单会话写锁（sessionId）
   const [mgrBusy, setMgrBusy] = useState(false)       // 管理 sheet 写锁（全局一把）
   const [cardTagName, setCardTagName] = useState('')  // 卡内 sheet「新建标签并贴上」输入
@@ -1227,6 +1304,24 @@ function SessionPanel({ workspacesSvc }) {
     const { rows, orphans } = foldOrphanSubagents(br.topList, lineage)
     return { topList: rows, kidsOf: kids.kidsOf, foldedCount: kids.foldedCount, branchGroupsOf: br.branchGroupsOf, branchFolded: br.foldedCount, branchGroupCount: br.groupCount, orphanSubagents: orphans }
   }, [list, lineage, groupByLineage])
+  const { items: visibleTopList, hasMore: hasMoreRows, remaining: remainingRowCount } = useMemo(
+    () => visibleSlice(topList, renderLimit),
+    [topList, renderLimit],
+  )
+  useEffect(() => {
+    setRenderLimit(PANEL_RENDER_STEP)
+  }, [filter, query, workspaceFilter, tagFilter, sortBy, groupByLineage])
+  useEffect(() => {
+    const el = loadMoreRef.current
+    if (!el || !hasMoreRows || typeof IntersectionObserver !== 'function') return
+    const io = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        setRenderLimit((n) => n + PANEL_RENDER_STEP)
+      }
+    }, { rootMargin: '180px 0px' })
+    io.observe(el)
+    return () => io.disconnect()
+  }, [hasMoreRows, visibleTopList.length])
   // D5：query 命中折叠组内成员（或子代理）→ 渲染层强制展开——「看得见才搜得到」。
   const matchIds = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase()
@@ -1404,16 +1499,43 @@ function SessionPanel({ workspacesSvc }) {
     )
   }
 
-  const toggle = (id) => setSelected((s) => ({ ...s, [id]: !s[id] }))
-  const clearSel = () => setSelected({})
+  const toggle = (id, shiftKey = false) => {
+    const sid = String(id)
+    const nextVal = !selected[sid]
+    if (shiftKey && lastCheckedRef.current) {
+      const span = rangeSelectIds(topList, lastCheckedRef.current, sid)
+      setSelected((s) => {
+        const next = { ...s }
+        for (const k of span) next[k] = nextVal
+        return next
+      })
+    } else {
+      setSelected((s) => ({ ...s, [sid]: nextVal }))
+    }
+    lastCheckedRef.current = sid
+  }
+  const clearSel = () => { lastCheckedRef.current = null; setSelected({}) }
+  const selectableIds = useMemo(
+    () => topList.filter((x) => x && x.sessionId != null && !x.syntheticRoot).map((x) => String(x.sessionId)),
+    [topList],
+  )
+  const allSelected = selectableIds.length > 0 && selectableIds.every((sid) => !!selected[sid])
   // issue #18 第 3 条：全选只选「当前列表里真正占据一行、且能单独勾选」的会话。
   // 旧实现遍历的是过滤后的原始 list（含被折叠的子代理、被聚拢的分支成员、
   // 合成头），于是全选会在界面上看不出任何变化的情况下选中一批不可见会话——
   // 用户只能靠「取消全选」撤销，批量归档/删除会打到自己没看见的东西。
   const selectAll = () => {
+    if (allSelected) { clearSel(); return }
     const o = {}
-    topList.forEach((x) => { if (x && x.sessionId != null && !x.syntheticRoot) o[x.sessionId] = true })
+    for (const sid of selectableIds) o[sid] = true
     setSelected(o)
+  }
+  const hasActiveFilters = !!(query || workspaceFilter !== 'all' || tagFilter || appliedSavedId)
+  const resetFilters = () => {
+    setQuery('')
+    setWorkspaceFilter('all')
+    setTagFilter('')
+    setAppliedSavedId('')
   }
 
   const act = (action, it) => {
@@ -1798,10 +1920,39 @@ function SessionPanel({ workspacesSvc }) {
             >v{String(capabilities.buildStamp).split('+')[0]}</span>
           : null}
         {sessions !== null && <span className="archv-count" title={groupByLineage ? '子代理会话折叠在父会话下，不计入此数' : undefined} aria-label={`${totalTopCount} 个会话`}>{totalTopCount}</span>}
+        {sessions !== null && (
+          <div ref={segRef} className='archv-seg' role='group' aria-label='管理工具'>
+            <span ref={segThumbRef} className='archv-seg-thumb' aria-hidden='true' />
+            <button
+              ref={(el) => { segBtnRefs.current[0] = el }}
+              type='button'
+              className={'archv-seg-btn' + (storageOpen ? ' archv-seg-btn-on' : '')}
+              aria-expanded={storageOpen}
+              onClick={() => { const next = !storageOpen; setStorageOpen(next); if (next) { setOpenTagMgr(false); setRenamingTagId(null); setAaOpen(false); if ((!storage || storageDirty.current) && !storageBusy) loadStorage() } }}
+            >存储占用</button>
+            <button
+              ref={(el) => { segBtnRefs.current[1] = el }}
+              type='button'
+              className={'archv-seg-btn' + (openTagMgr ? ' archv-seg-btn-on' : '')}
+              aria-expanded={openTagMgr}
+              disabled={!tagsReady && !openTagMgr}
+              title={tagsReady ? '新建 / 重命名 / 合并 / 删除标签' : tagsBlockedTitle}
+              onClick={() => { const next = !openTagMgr; setOpenTagMgr(next); setRenamingTagId(null); if (next) { setStorageOpen(false); setAaOpen(false) } }}
+            >标签管理{tagsReady && tagDefs.length ? ` (${tagDefs.length})` : ''}</button>
+            <button
+              ref={(el) => { segBtnRefs.current[2] = el }}
+              type='button'
+              className={'archv-seg-btn' + (aaOpen ? ' archv-seg-btn-on' : '')}
+              aria-expanded={aaOpen}
+              title={aa.lastRunAt ? `上次检查 ${fmtDate(aa.lastRunAt)}，归档 ${aa.lastArchivedCount} 个` : '尚未检查'}
+              onClick={() => { const next = !aaOpen; setAaOpen(next); if (next) { setStorageOpen(false); setOpenTagMgr(false); setRenamingTagId(null) } }}
+            >
+              {aa.settings.inactiveDays > 0 && <span className='archv-seg-dot' aria-hidden='true' />}
+              自动归档{aa.settings.inactiveDays ? ` · ${aa.settings.inactiveDays}天` : ''}
+            </button>
+          </div>
+        )}
       </div>
-      <p className="archv-sub">
-        统一管理全部会话：归档 / 恢复 / 移动到其他工作区 / 会话详情 / 批量操作，删除会先进入回收站，可在回收站内恢复或彻底清理。
-      </p>
       {error && (
         <div className="archv-err" role="alert">
           <span>{error}</span>
@@ -1840,25 +1991,6 @@ function SessionPanel({ workspacesSvc }) {
           </div>
 
 
-          {/* 维护栏是面板级工具，与当前查看哪一组会话无关，故所有视图都显示。 */}
-          <div className="maint-bar">
-              <button type="button" className="archv-btn" aria-expanded={storageOpen} onClick={() => { const next = !storageOpen; setStorageOpen(next); if (next && (!storage || storageDirty.current) && !storageBusy) loadStorage() }}>
-                存储占用{storage ? ` · ${fmtBytes(storage.totalBytes) || '0 B'}` : ''}
-              </button>
-              {/* 标签管理：面板级低频工具（v3.7.x 从筛选行移入维护栏，存储占用右边）；不新增顶层视图 tab（UI 红线）。 */}
-              <button
-                type="button"
-                className="archv-btn"
-                aria-expanded={openTagMgr}
-                disabled={!tagsReady && !openTagMgr}
-                title={tagsReady ? '新建 / 重命名 / 合并 / 删除标签' : tagsBlockedTitle}
-                onClick={() => { setOpenTagMgr(!openTagMgr); setRenamingTagId(null) }}
-              >标签管理{tagsReady && tagDefs.length ? ` (${tagDefs.length})` : ''}</button>
-              <button type="button" className={'archv-btn' + (aa.settings.inactiveDays ? ' archv-go' : '')} aria-expanded={aaOpen} onClick={() => setAaOpen(!aaOpen)}>
-                自动归档{aa.settings.inactiveDays ? `：${aa.settings.inactiveDays} 天未活跃` : '：未启用'}
-              </button>
-              {aa.lastRunAt ? <span className="maint-note">上次检查 {fmtDate(aa.lastRunAt)}，归档 {aa.lastArchivedCount} 个</span> : <span className="maint-note">尚未检查</span>}
-          </div>
 
           {/* T4 标签管理 sheet：照自动归档/待移动队列的 mv-sheet 先例。
               每行 = 名字 / 用量 / 重命名（内联输入）/ 并入 select + 确认 / 删除。
@@ -1981,6 +2113,7 @@ function SessionPanel({ workspacesSvc }) {
                 跳过已收藏的会话
               </label>
               <div className="mv-foot">
+                {aa.lastRunAt ? <span className="maint-note" style={{ marginRight: 'auto' }}>上次检查 {fmtDate(aa.lastRunAt)}，归档 {aa.lastArchivedCount} 个</span> : <span className="maint-note" style={{ marginRight: 'auto' }}>尚未检查</span>}
                 <button type="button" className="archv-btn" disabled={aaBusy || !aa.settings.inactiveDays} onClick={runAutoArchive}>{aaBusy ? '检查中…' : '立即检查'}</button>
               </div>
               <div className="dtl-note">
@@ -2044,13 +2177,13 @@ function SessionPanel({ workspacesSvc }) {
             <>
               <div className="sess-tools sess-tools-5" aria-label="查找和整理会话">
                 <div className="sess-field">
-                  <label htmlFor="dsm-search">搜索会话</label>
-                  <input id="dsm-search" type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="标题、会话 ID 或工作区" />
+                  <label className="archv-sr" htmlFor="dsm-search">搜索会话</label>
+                  <input id="dsm-search" type="search" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape' && query) { e.preventDefault(); e.stopPropagation(); setQuery('') } }} placeholder="搜索标题、会话 ID 或工作区" />
                 </div>
                 <div className="sess-field">
-                  <label htmlFor="dsm-workspace-filter">工作区</label>
+                  <label className="archv-sr" htmlFor="dsm-workspace-filter">工作区</label>
                   <select id="dsm-workspace-filter" value={workspaceFilter} onChange={(e) => setWorkspaceFilter(e.target.value)}>
-                    <option value="all">全部工作区</option>
+                    <option value="all">工作区：全部</option>
                     {/* issue #29：两项「非路径」口径。顺序按面板 chip 的语义排：
                         完全没有路径 = 未分组；有路径但已不在注册表 = 工作区已删。 */}
                     <option value={WS_UNGROUPED}>未分组</option>
@@ -2065,7 +2198,7 @@ function SessionPanel({ workspacesSvc }) {
                 </div>
                 <div className="sess-field">
                   {/* T4 标签筛选（单选）。v1 明确不做多选 AND：见 logic.applyTagFilter 注释。 */}
-                  <label htmlFor="dsm-tag-filter">标签</label>
+                  <label className="archv-sr" htmlFor="dsm-tag-filter">标签</label>
                   <select
                     id="dsm-tag-filter"
                     value={tagFilter}
@@ -2073,22 +2206,22 @@ function SessionPanel({ workspacesSvc }) {
                     title={!tagsReady ? tagsBlockedTitle : tagFilter ? '当前按「' + (tagMap.get(tagFilter) || '所选标签') + '」筛选；多选组合可用「保存当前筛选」固化' : '按标签筛选（单选）'}
                     onChange={(e) => setTagFilter(e.target.value)}
                   >
-                    <option value="">全部标签</option>
+                    <option value="">标签：全部</option>
                     {tagDefs.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
                     {tagFilter && !tagMap.has(tagFilter) && <option value={tagFilter}>（已删标签）</option>}
                   </select>
                 </div>
                 <div className="sess-field">
-                  <label htmlFor="dsm-sort">排序</label>
+                  <label className="archv-sr" htmlFor="dsm-sort">排序</label>
                   <select id="dsm-sort" value={sortBy} onChange={(e) => setSortBy(e.target.value)}>
-                    <option value="newest">最新创建</option><option value="oldest">最早创建</option><option value="title">标题 A–Z</option>
+                    <option value="newest">排序：最新</option><option value="oldest">排序：最早</option><option value="title">排序：A–Z</option>
                   </select>
                 </div>
                 <div className="sess-field">
-                  <label htmlFor="dsm-group">分组</label>
+                  <label className="archv-sr" htmlFor="dsm-group">分组</label>
                   <select id="dsm-group" value={groupByLineage ? 'lineage' : 'flat'} onChange={(e) => setGroupByLineage(e.target.value === 'lineage')} title="血缘分组：子代理折叠、分支聚拢成组；平铺：与 DSH 原生一致，全部并列">
-                    <option value="lineage">血缘（折叠）</option>
-                    <option value="flat">平铺（并列）</option>
+                    <option value="lineage">分组：血缘</option>
+                    <option value="flat">分组：平铺</option>
                   </select>
                 </div>
               </div>
@@ -2103,6 +2236,12 @@ function SessionPanel({ workspacesSvc }) {
                     : query || workspaceFilter !== 'all' || tagFilter
                       ? `，共 ${filter === 'archived' ? archivedList.length : filter === 'active' ? activeList.length : filter === 'starred' ? starredList.length : filter === 'empty' ? emptyList.length : totalTopCount} 个`
                       : (topList.length !== list.length ? `，共 ${list.length} 个` : '')}
+                  {hasActiveFilters && (
+                    <button type="button" className="archv-link-btn" onClick={resetFilters}>重置筛选</button>
+                  )}
+                  {selectableIds.length > 0 && selIds.length === 0 && (
+                    <button type="button" className="archv-link-btn" title={groupByLineage ? '选中当前列表的会话行（折叠中的子代理与分支成员不会被选中）' : undefined} onClick={selectAll}>全选</button>
+                  )}
                 </span>
                 {/* T4：计数行右侧的保存筛选控件组。保存 = 抓 {view,workspace,
                     sort,tag} 快照（logic.filterSnapshotOf）落盘；已存下拉
@@ -2157,12 +2296,12 @@ function SessionPanel({ workspacesSvc }) {
             </>
           )}
 
-          {showSessionList && (topList.length > 0 || orphanSubagents.length > 0) && (
-            <div className={'sess-batch' + (selIds.length > 0 ? ' sess-batch-pin' : '')}>
-              <span className="sess-btntext">{selIds.length ? `已选 ${selIds.length} 项` : (filter === 'archived' ? `共 ${archivedList.length} 个归档会话` : filter === 'starred' ? `共 ${starredList.length} 个收藏会话` : `共 ${totalTopCount} 个会话（活动 ${activeList.length} / 已归档 ${archivedList.length}）`)}</span>
+          {showSessionList && selIds.length > 0 && (
+            <div className="sess-batch sess-batch-pin">
+              <span className="sess-btntext">已选 {selIds.length} 项</span>
               {/* issue #18 第 3 条：全选只覆盖当前列表里能单独勾选的行；折叠中的
                   子代理 / 分支成员与合成头不参与，避免「选中了看不见的东西」。 */}
-              <button type="button" className="archv-btn" disabled={topList.length === 0} title={groupByLineage ? '选中当前列表的会话行（折叠中的子代理与分支成员不会被选中）' : undefined} onClick={selectAll}>全选</button>
+              <button type="button" className="archv-btn" disabled={selectableIds.length === 0} title={groupByLineage ? '选中当前列表的会话行（折叠中的子代理与分支成员不会被选中）' : undefined} onClick={selectAll}>{allSelected ? '取消全选' : '全选'}</button>
               {selIds.length > 0 && (
                 <>
                   {filter === 'archived' && (
@@ -2245,10 +2384,10 @@ function SessionPanel({ workspacesSvc }) {
           )}
 
           {showSessionList && topList.length === 0 && orphanSubagents.length === 0 ? (
-            <div className="archv-empty">{query || workspaceFilter !== 'all' || tagFilter ? '没有匹配的会话。请调整搜索词、标签或工作区筛选。' : filter === 'archived' ? '目前没有归档会话。在“全部”里选中会话点“归档”即可收纳进来。' : filter === 'active' ? '目前没有活动会话。' : filter === 'starred' ? '还没有收藏的会话。点击会话左侧的星标即可收藏。' : filter === 'empty' ? '没有空白会话。新开会话还没产生内容时会归到这里，侧栏会自动隐藏它们。' : '暂无可管理的会话。'}</div>
+            <div className="archv-empty">{hasActiveFilters ? <><span>没有匹配的会话。请调整搜索词、标签或工作区筛选。</span><button type="button" className="archv-link-btn" onClick={resetFilters}>重置筛选</button></> : filter === 'archived' ? '目前没有归档会话。在“全部”里选中会话点“归档”即可收纳进来。' : filter === 'active' ? '目前没有活动会话。' : filter === 'starred' ? '还没有收藏的会话。点击会话左侧的星标即可收藏。' : filter === 'empty' ? '没有空白会话。新开会话还没产生内容时会归到这里，侧栏会自动隐藏它们。' : '暂无可管理的会话。'}</div>
           ) : showSessionList ? (
             <div className="archv-list" role="list">
-              {topList.map((it) => {
+              {visibleTopList.map((it) => {
                 if (it && it.syntheticRoot) {
                   // 缺失父的分支组头（合成行）：无勾选/星标/菜单/打开，不可导航——
                   // 它代表的来源会话不在当前列表（被筛掉/已归档/已删除），只作归属展示。
@@ -2281,13 +2420,14 @@ function SessionPanel({ workspacesSvc }) {
                 const date = fmtDate(it.createdAt)
                 const expanded = openMove === it.sessionId || openTags === it.sessionId
                 return (
-                  <div key={it.sessionId} className={'archv-card' + (expanded ? ' archv-card-exp' : '')} role="listitem">
+                  <div key={it.sessionId} className={'archv-card' + (selected[it.sessionId] ? ' archv-card-sel' : '') + (expanded ? ' archv-card-exp' : '')} role="listitem">
                     <div className="archv-row">
                       <input
                         type="checkbox"
                         className="archv-check"
                         checked={!!selected[it.sessionId]}
-                        onChange={() => toggle(it.sessionId)}
+                        onClick={(e) => { lastShiftRef.current = e.shiftKey }}
+                        onChange={() => { const shift = lastShiftRef.current; lastShiftRef.current = false; toggle(it.sessionId, shift) }}
                         aria-label={'选择 ' + (it.title || it.sessionId)}
                       />
                       <button
@@ -2546,6 +2686,13 @@ function SessionPanel({ workspacesSvc }) {
                   )}
                 </div>
               )}
+              {hasMoreRows && (
+                <div className="archv-more-row" ref={loadMoreRef}>
+                  <button type="button" className="archv-btn" onClick={() => setRenderLimit((n) => n + PANEL_RENDER_STEP)}>
+                    显示更多（还有 {remainingRowCount} 条）
+                  </button>
+                </div>
+              )}
             </div>
           ) : null}
         </>
@@ -2675,7 +2822,7 @@ const SIDEBAR_AUG_CSS = `
 .dsm-dot-manual{background:var(--dsw-alias-state-business-primary)}
 .dsm-drag-source{opacity:.48}
 .dsm-drop-target{position:relative;background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 10%,transparent)!important;outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:-2px;border-radius:8px}
-.dsm-drop-target::after{content:'移动到这里';position:absolute;right:8px;top:50%;transform:translateY(-50%);padding:1px 6px;border-radius:4px;background:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-label-primary-foreground);font-size:10px;font-weight:600;line-height:16px;pointer-events:none}
+.dsm-drop-target::after{content:'移动到这里';position:absolute;right:8px;top:50%;transform:translateY(-50%);padding:1px 7px;border-radius:9px;background:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-label-primary-foreground);font-size:10px;font-weight:600;line-height:16px;pointer-events:none}
 .dsm-drag-busy{cursor:progress!important}
 .dsm-trash{margin-top:18px;border-top:1px solid var(--dsw-alias-border-l2);padding-top:14px}
 .dsm-trash-h{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
@@ -2710,9 +2857,9 @@ const SIDEBAR_AUG_CSS = `
 .dsm-lineage-row:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.08))}
 .dsm-lineage-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dsm-lineage-kids,.dsm-lineage-size{font-size:11px;opacity:.65;white-space:nowrap}
-.dsm-lineage-livechip{font-size:10px;padding:1px 6px;border-radius:999px;background:rgba(234,179,8,.18);color:#A16207;white-space:nowrap}
+.dsm-lineage-livechip{font-size:10px;padding:1px 6px;border-radius:9px;background:rgba(234,179,8,.18);color:#A16207;white-space:nowrap}
 .dsm-lineage-acts{display:flex;gap:4px}
-.dsm-kids-badge{appearance:none;display:inline-flex;align-items:center;gap:4px;margin-left:auto;padding:1px 7px;border:none;border-radius:999px;background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 10%,transparent);color:var(--dsw-alias-state-business-primary);font-size:10px;font-weight:600;line-height:15px;cursor:pointer;flex:none;pointer-events:auto}
+.dsm-kids-badge{appearance:none;display:inline-flex;align-items:center;gap:4px;margin-left:auto;padding:1px 7px;border:none;border-radius:9px;background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 10%,transparent);color:var(--dsw-alias-state-business-primary);font-size:10px;font-weight:600;line-height:15px;cursor:pointer;flex:none;pointer-events:auto}
 /* issue #32：caret 用旋转而不是切 ▸/▾ 字符——字符替换是瞬跳，旋转才有方向感。 */
 .dsm-kids-caret{width:0;height:0;flex:none;border-left:4px solid currentColor;border-top:3px solid transparent;border-bottom:3px solid transparent;transition:transform .16s ease}
 .dsm-kids-badge.dsm-open .dsm-kids-caret{transform:rotate(90deg)}
@@ -2742,21 +2889,22 @@ const SIDEBAR_AUG_CSS = `
 .dsm-sub-btn-danger{color:var(--dsw-alias-state-error-primary);border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 40%,transparent)}
 .dsm-sub-note{font-size:11px;color:var(--dsw-alias-label-tertiary);padding:2px 0}
 .dsm-kids-badge:hover{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 18%,transparent)}
-.dsm-row-sub{transform:translateX(calc(10px + var(--dsm-indent,0px)));transition:transform .15s ease}
+.dsm-row-sub{position:relative;transform:translateX(calc(10px + var(--dsm-indent,0px)));transition:transform .15s ease}
 .dsm-row-sub::before{content:'';position:absolute;left:calc(-6px - var(--dsm-indent,0px));top:0;bottom:0;width:2px;border-radius:1px;background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 30%,transparent);pointer-events:none}
-.dsm-tag{display:inline-flex;align-items:center;margin-left:auto;padding:1px 7px;border-radius:999px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-tertiary);font-size:10px;font-weight:500;line-height:15px;flex:none;pointer-events:auto;border:none;cursor:default}
+.dsm-tag{display:inline-flex;align-items:center;margin-left:auto;padding:1px 7px;border-radius:9px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-tertiary);font-size:10px;font-weight:500;line-height:15px;flex:none;pointer-events:auto;border:none;cursor:default}
 .dsm-tag-fork{cursor:pointer;background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 12%,transparent);color:var(--dsw-alias-state-success-primary);font-weight:600}
 .dsm-tag-fork:hover{background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 20%,transparent)}
 .dsm-row-flash{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:-2px;border-radius:8px;transition:outline-color .6s ease}
 /* 徽标/标签统一显隐（对齐「子代理折叠」的节奏）：默认一律隐藏，维持 DSH
-   原生行外观；行被选中（dsm-row-active，paint 按 activeId 刷新）、鼠标悬
-   停、键盘聚焦或已展开子代理列表（dsm-row-open）时才出现。display 切换
-   不占位：隐藏时标题拿全宽，悬停时才让位给徽标。 */
+   原生行外观；行鼠标悬停或键盘聚焦时才显示标签（.dsm-tag），选中行不再
+   常驻子代理标签；子代理计数徽标（.dsm-kids-badge）在选中或展开时也保留。
+   display 切换不占位：隐藏时标题拿全宽，悬停时才让位。 */
 [role="treeitem"]>.dsm-kids-badge,[role="treeitem"]>.dsm-tag{display:none}
 [role="treeitem"]:hover>.dsm-kids-badge,[role="treeitem"]:hover>.dsm-tag,
-[role="treeitem"].dsm-row-active>.dsm-kids-badge,[role="treeitem"].dsm-row-active>.dsm-tag,
+[role="treeitem"].dsm-row-active>.dsm-kids-badge,
 [role="treeitem"].dsm-row-open>.dsm-kids-badge,
 [role="treeitem"]:focus-within>.dsm-kids-badge,[role="treeitem"]:focus-within>.dsm-tag{display:inline-flex}
+@media (hover:none){[role="treeitem"]>.dsm-tag{display:inline-flex}}
 @media (prefers-reduced-motion:reduce){.dsm-row-sub{transition:none}.dsm-row-flash{transition:none}.dsm-subs,.dsm-sub-enter{animation:none}.dsm-sub-skeleton::after{animation:none}.dsm-kids-caret{transition:none}}
 @media (max-width:640px){.dsm-storage-bar{display:none}.dsm-storage-count{max-width:40%}}
 `
@@ -4207,7 +4355,6 @@ function installSidebarStatusDots() {
       let hideLineage = false
       if (li && isSub) {
         row.classList.add('dsm-row-sub')
-        if (getComputedStyle(row).position === 'static') row.style.position = 'relative'
         const depth = Math.max(0, (li.delegationDepth || 1) - 1)
         if (depth > 0) row.style.setProperty('--dsm-indent', String(depth * 10) + 'px')
       } else if (li && isEmpty && id !== activeId) {

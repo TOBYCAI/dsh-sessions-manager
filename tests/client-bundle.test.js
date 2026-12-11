@@ -137,3 +137,14 @@ test('SIDEBAR_AUG_CSS survives the build whole, not truncated', () => {
     assert.ok(code.includes(marker), `CSS 尾部规则丢了：${marker}`)
   }
 })
+
+test('SIDEBAR_AUG_CSS keeps .dsm-tag hover/focus-only and unifies tag radius to 9px', () => {
+  const sidebarCss = cssTemplates().find((t) => t.name === 'SIDEBAR_AUG_CSS')
+  const panelCss = cssTemplates().find((t) => t.name === 'CSS')
+  assert.ok(sidebarCss && panelCss)
+  assert.equal(sidebarCss.body.includes('.dsm-row-active>.dsm-tag'), false, '选中行不应常驻 .dsm-tag')
+  assert.ok(sidebarCss.body.includes('.dsm-tag{display:inline-flex;align-items:center;margin-left:auto;padding:1px 7px;border-radius:9px'))
+  assert.ok(sidebarCss.body.includes('.dsm-kids-badge{appearance:none;display:inline-flex;align-items:center;gap:4px;margin-left:auto;padding:1px 7px;border:none;border-radius:9px'))
+  assert.ok(panelCss.body.includes('.archv-stamp{') && panelCss.body.includes('border-radius:var(--dsm-radius-tag)'))
+  assert.ok(panelCss.body.includes('.sess-fbtn{') && !panelCss.body.includes('.sess-fbtn{appearance:none;min-height:30px;padding:0 12px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);border-radius:999px'))
+})

@@ -758,3 +758,42 @@ export function sidebarWatchNeedsRebind(root, body) {
   if (root === body) return true
   return root.isConnected === false
 }
+
+// 设置面板长列表分段渲染：首屏先挂载 PANEL_RENDER_STEP 条，滚动触底或手动点「显示更多」
+// 再逐步追加，避免上千条会话一次挂载引发 React 渲染与 DOM 布局卡顿。
+export const PANEL_RENDER_STEP = 60
+export function visibleSlice(list, limit) {
+  const arr = Array.isArray(list) ? list : []
+  const n = Number(limit)
+  const cap = Number.isFinite(n) && n > 0 ? Math.floor(n) : PANEL_RENDER_STEP
+  if (arr.length <= cap) return { items: arr, hasMore: false, remaining: 0 }
+  return { items: arr.slice(0, cap), hasMore: true, remaining: arr.length - cap }
+}
+
+// Shift + 点击复选框的范围连选：返回 anchorId 与 targetId 之间所有可勾选的
+// sessionId（跳过 syntheticRoot 合成头）；找不到锚点时退回只选 targetId。
+export function rangeSelectIds(list, anchorId, targetId) {
+  const arr = Array.isArray(list) ? list : []
+  const t = targetId != null ? String(targetId) : ''
+  if (!t) return []
+  const a = anchorId != null ? String(anchorId) : ''
+  if (!a || a === t) return [t]
+  let ia = -1
+  let it = -1
+  for (let i = 0; i < arr.length; i++) {
+    const row = arr[i]
+    if (!row || row.syntheticRoot || row.sessionId == null) continue
+    const sid = String(row.sessionId)
+    if (sid === a) ia = i
+    if (sid === t) it = i
+  }
+  if (ia < 0 || it < 0) return [t]
+  const lo = Math.min(ia, it)
+  const hi = Math.max(ia, it)
+  const out = []
+  for (let i = lo; i <= hi; i++) {
+    const row = arr[i]
+    if (row && !row.syntheticRoot && row.sessionId != null) out.push(String(row.sessionId))
+  }
+  return out.length ? out : [t]
+}
