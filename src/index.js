@@ -1607,7 +1607,19 @@ export function apply(ctx) {
   //      直接用 snapshot.revision（无 locate 可用，也绝不绕私有路径补 stat）
   //   3. 缓存未命中的会话**绝不在请求路径上同步投影**（issue #8：runtime 的
   //      readTitleSnapshots 每条都是整本解码）——入队后台预热，先以占位元数据返回
+  const inFlightSessionScans = new Map()
   async function allSessionItemsDetailed(opts = {}) {
+    const key = String(Boolean(opts && opts.usage))
+    if (inFlightSessionScans.has(key)) return inFlightSessionScans.get(key)
+    const run = (async () => {
+      return await allSessionItemsDetailedImpl(opts)
+    })().finally(() => {
+      inFlightSessionScans.delete(key)
+    })
+    inFlightSessionScans.set(key, run)
+    return run
+  }
+  async function allSessionItemsDetailedImpl(opts = {}) {
     let entries = []
     let headersOk = false
     try {

@@ -303,3 +303,17 @@ test('restore keeps trash verification honest about unverified entries', async (
   assert.equal(typeof check.body.healthy, 'number')
   assert.equal(typeof check.body.unverified, 'number')
 })
+
+test('concurrent session list requests coalesce cleanly and return identical items', async () => {
+  resetSessionFixture()
+  const [a, b, c] = await Promise.all([
+    call('/archived-sessions/sessions', {}),
+    call('/archived-sessions/sessions', {}),
+    call('/archived-sessions/sessions', {}),
+  ])
+  assert.equal(a.status, 200)
+  assert.equal(b.status, 200)
+  assert.equal(c.status, 200)
+  assert.deepEqual(b.body.items, a.body.items)
+  assert.deepEqual(c.body.items, a.body.items)
+})
