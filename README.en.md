@@ -124,7 +124,7 @@ Expanding any session reveals a detailed audit view:
 - Tool-usage distribution
 - Web search and fetch records
 - Files modified via `write` / `edit` (filtered to paths that still exist on disk)
-- Lineage links (parent, fork children, subagents, side conversations)
+- Lineage links (parent, fork children, subagents, side conversations); rewind sessions (`origin: 'rewind'`) are annotated next to the parent as standalone sessions
 
 Two export options are available at the bottom:
 - **Download raw log (ZIP)**: Calls DSH's official `session.export` endpoint, bundling subsessions and attachments (automatically hidden if unsupported by the backend).
@@ -244,7 +244,7 @@ Supports **DSH `0.2.0` and later** (tested through `0.3.0-rc.1`), with client bu
 
 > On unverified future runtimes, the plugin probes capabilities via `/archived-sessions/capabilities` and safely disables any operation whose underlying storage contracts cannot be verified.
 >
-> `0.1.x` is no longer supported. Side conversations are new in DSH 0.3: forked from a source session and bound to its lifecycle. The plugin gives them a dedicated badge, folding, cascade delete/restore, and lineage detail; rewind sessions are listed as ordinary sessions per upstream semantics and are never misclassified as branches or subagents.
+> `0.1.x` is no longer supported. Side conversations are new in DSH 0.3: forked from a source session and bound to its lifecycle. The plugin gives them a dedicated badge, folding, cascade delete/restore, and lineage detail; rewind sessions are listed as ordinary sessions per upstream semantics and are never misclassified as branches or subagents. Hovering the version badge in the panel header reveals the active projection read face (`0.2` / `0.3`) for quick runtime-generation verification.
 
 ---
 
