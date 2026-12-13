@@ -50,7 +50,7 @@ Uninstalling the plugin never modifies or deletes your session logs. Any session
 | Location | Additions |
 |---|---|
 | **Sidebar `⋯` Menu** | Mark unread, Star / Unstar, Move session, Delete session (to recycle bin) |
-| **Sidebar Session List** | Drag-and-drop workspace migration, Subagent folding badge (`▸ N`), Fork badge (`⑂ 分支`), Manual unread dot (blue) |
+| **Sidebar Session List** | Drag-and-drop workspace migration, Subagent/side folding badge (`▸ N`), Fork badge (`⑂ 分支`), Manual unread dot (blue) |
 | **Settings → Session Manager** | Global search, multi-facet filters, lineage grouping, stars & tags, saved presets, session details & export, batch actions |
 | **Settings → Maintenance & Bin** | Disk usage breakdown, auto-archive rules, recycle bin restore & permanent purge |
 
@@ -76,15 +76,16 @@ You can drag any session row directly onto a target workspace header in the side
 - Valid targets highlight on hover; dropping onto the current workspace is blocked, and any failure surfaces clear feedback.
 - Hovering near the top or bottom edge of the sidebar while dragging triggers smooth auto-scrolling (accelerating closer to the edge and stopping at list boundaries), allowing you to reach off-screen workspaces.
 
-### Subagents & Fork Lineage
+### Subagent/Side Folding & Fork Lineage
 
-DSH's native sidebar hides subagent sessions by design. Using official header metadata (`origin: 'subagent'`, `parentSession`, `delegationDepth`), the plugin surfaces this hierarchy in place:
+DSH's native sidebar hides subagent and side-conversation rows by design. Using official header metadata (`origin: 'subagent' | 'side'`, `parentSession`, `delegationDepth`), the plugin surfaces this hierarchy in place:
 
-- **Subagent folding**: Selecting or hovering a parent session reveals a `▸ N` badge (`N` = subagent count). Clicking expands indented subagent rows underneath; clicking a child opens it via DSH's official API. Deleting a subagent updates the count automatically. The inline `子代理` tag only appears on hover or keyboard focus, so the row stays as plain as a native session at rest.
+- **Bound-child folding**: Selecting or hovering a parent session reveals a `▸ N` badge (`N` = subagent + side-conversation count). Clicking expands indented child rows underneath; clicking a child opens it via DSH's official API. Deleting a child updates the count automatically. Inline tags only appear on hover or keyboard focus, so the row stays as plain as a native session at rest.
+- **Side conversations (0.3+)**: Side conversations forked from a source session fold beneath it with a `⑂ 旁支` badge on the child row; delete/restore cascades with the parent. Rewind sessions (`origin: 'rewind'`) are treated as ordinary sessions per upstream semantics and never folded.
 - **Fork badges**: Forked sessions display a green `⑂ 分支` badge; hover to inspect the source session.
 - **Cold-start title loading**: On `0.2.2+`, titles are read from the host's persisted projection cache (header-only, zero log I/O). Cache misses are warmed in batches in the background using skeleton placeholders until resolved. Genuinely untitled sessions display as `未命名 · <short id>`, with the full ID shown on hover.
 
-> To stay in sync with the host's React tree, the sidebar only badges existing rows and injects subagents in place without reordering top-level items. For a full tree view, use the Settings panel.
+> To stay in sync with the host's React tree, the sidebar only badges existing rows and injects bound children (subagents and side conversations) in place without reordering top-level items. For a full tree view, use the Settings panel.
 
 ### Status Dots
 
@@ -108,11 +109,11 @@ The plugin preserves DSH's four native status indicators (`StateDot` for running
 
 The **Grouping** selector at the end of the filter row supports two modes:
 
-- **Lineage** (default): Nests subagents beneath their parent sessions and groups forks from the same origin under a `▸ N 分支` header.
+- **Lineage** (default): Nests subagents and side conversations beneath their parent sessions and groups forks from the same origin under a `▸ N 分支` header.
   - Branch groups sort chronologically (oldest first), while the source parent remains in place.
   - If a parent session is filtered out, archived, or deleted, the group header degrades gracefully to `来源：<short id>` so no branch is lost.
-  - Subagents do not inflate top-level view counts or select-all selections. Orphaned subagents whose parents are absent from the current list are collected into a collapsed card at the bottom (auto-expanding on search hits).
-- **Flat**: Mirrors DSH's native list, displaying all sessions and subagents inline for individual selection.
+  - Bound children do not inflate top-level view counts or select-all selections. Orphaned children whose parents are absent from the current list are collected into a collapsed card at the bottom (auto-expanding on search hits).
+- **Flat**: Mirrors DSH's native list, displaying all sessions and bound children inline for individual selection.
 
 ### Session Details & Export
 
@@ -123,7 +124,7 @@ Expanding any session reveals a detailed audit view:
 - Tool-usage distribution
 - Web search and fetch records
 - Files modified via `write` / `edit` (filtered to paths that still exist on disk)
-- Lineage links (parent, children, subagents)
+- Lineage links (parent, fork children, subagents, side conversations)
 
 Two export options are available at the bottom:
 - **Download raw log (ZIP)**: Calls DSH's official `session.export` endpoint, bundling subsessions and attachments (automatically hidden if unsupported by the backend).
@@ -233,14 +234,17 @@ Because newly created sessions always write header and lifecycle metadata frames
 
 ## Compatibility
 
-Supports **DSH `0.2.0` and later** (tested through `0.2.2-rc.5`) on both DSH Desktop and `dsh web` across macOS, Windows, and Linux.
+Supports **DSH `0.2.0` and later** (tested through `0.3.0-rc.1`), with client bundles compatible with both React 18 and React 19 runtimes, on both DSH Desktop and `dsh web` across macOS, Windows, and Linux.
 
 | Runtime | Support Level | Notes |
 |---|---|---|
-| `0.2.2+` | Full | Uses official `contextMenus` registration, `settings.section.icon` slot, and `sessionProjectionCache` for zero-I/O cold titles |
+| `0.3.x` | Full | React 19 client runtime; projection-cache reads via `sessionProjections.getProjectionsFromCache`; side conversations (`origin: 'side'`) folded and cascaded as bound children, rewind sessions (`origin: 'rewind'`) treated as ordinary sessions |
+| `0.2.2 – 0.2.x` | Full | Uses official `contextMenus` registration, `settings.section.icon` slot, and `sessionProjectionCache` for zero-I/O cold titles |
 | `0.2.0 – 0.2.1` | Basic | Falls back to DOM menu injection and log-based title correction; remaining actions are gated by capability probing |
 
 > On unverified future runtimes, the plugin probes capabilities via `/archived-sessions/capabilities` and safely disables any operation whose underlying storage contracts cannot be verified.
+>
+> `0.1.x` is no longer supported. Side conversations are new in DSH 0.3: forked from a source session and bound to its lifecycle. The plugin gives them a dedicated badge, folding, cascade delete/restore, and lineage detail; rewind sessions are listed as ordinary sessions per upstream semantics and are never misclassified as branches or subagents.
 
 ---
 

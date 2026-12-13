@@ -4,7 +4,7 @@ import { Readable } from 'node:stream'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { classifyLineage, emptyScanCandidate, isEmptyLogSize, isEmptyEventTypes, subagentDescendantsOf, EMPTY_DECODE_LIMIT } from '../src/lineage.js'
+import { classifyLineage, emptyScanCandidate, isEmptyLogSize, isEmptyEventTypes, isBoundChildOrigin, subagentDescendantsOf, EMPTY_DECODE_LIMIT } from '../src/lineage.js'
 
 // ---- 纯函数：空白判定阈值（实测基线见 src/lineage.js 注释）------------------
 
@@ -157,7 +157,11 @@ before(async () => {
   const ghostEmpty = mk('ghost-empty', {}, 400)
   // 体积法假阳性：长 cwd 抬高阈值，把 276B 单事件日志误判成空，精判须纠正。
   const falsePositive = mk('fp-1', { cwd: 'x'.repeat(300) }, 276)
-  const snapshots = [subagent, grandsub, fork, empty, normal, ghostEmpty, falsePositive]
+  // DSH 0.3：旁支（绑定源会话）与 rewind（官方按普通会话列出）。
+  const sideParent = mk('side-parent')
+  const side1 = mk('side-1', { origin: 'side', parentSession: 'side-parent' }, 900)
+  const rewind1 = mk('rewind-1', { origin: 'rewind', parentSession: 'parent-1' }, 900)
+  const snapshots = [subagent, grandsub, fork, empty, normal, ghostEmpty, falsePositive, sideParent, side1, rewind1]
   // 每个会话的官方事件流（inspectSession 回传）：空会话只有生命周期元数据。
   const mockEvents = {
     'empty-1': ['permission/preset', 'sandbox/mode', 'approval/policy'],
@@ -174,7 +178,10 @@ before(async () => {
       open: async (id) => {
         const types = mockEvents[String(id)] || ['user/message']
         let consumed = false
+        const snap = snapshots.find((x) => String(x.header.id) === String(id))
         return {
+          // 详情路由经适配器读 handle.header 当 meta；精判只看事件类型。
+          header: snap ? snap.header : null,
           read: async () => { if (consumed) return []; consumed = true; return types.map((type) => ({ type })) },
           close: async () => {},
         }
@@ -192,7 +199,7 @@ before(async () => {
     const req = Readable.from([Buffer.from(JSON.stringify(body))])
     let status = 200
     let text = ''
-    const res = { writeHead: (value) => { status = value }, end: (value) => { text += value || '' } }
+    const res = { writeHead: (value) => { status = value }, end: (value) => { text += value || '' }, on: () => {} }
     await routes.get(path)(req, res)
     return { status, body: JSON.parse(text) }
   }
@@ -352,4 +359,82 @@ test('subagentDescendantsOf caps pathological trees', () => {
   // 0 / 负数 / NaN 一律回落到默认上限，不会变成「不删任何后代」。
   assert.equal(subagentDescendantsOf(headers, 'p', 0).length, 10)
   assert.equal(subagentDescendantsOf(headers, 'p', -5).length, 10)
+})
+
+// ---- DSH 0.3：side / rewind 语义 -------------------------------------------
+
+test('classifyLineage folds side conversations and treats rewind as ordinary', () => {
+  // 旁支：与子代理同样绑定源会话，origin 如实透出供徽标分词。
+  assert.deepEqual(
+    classifyLineage({ id: 'side-1', origin: 'side', parentSession: 'src' }),
+    { origin: 'side', parentSession: 'src', delegationDepth: 0, empty: null },
+  )
+  // rewind 官方「listed and used like an ordinary Session」：不产生血缘条目，
+  // 绝不能因为带着 parentSession 就被误挂成分支。
+  assert.equal(classifyLineage({ id: 'rw', origin: 'rewind', parentSession: 'archived-src' }), null)
+  assert.equal(isBoundChildOrigin('subagent'), true)
+  assert.equal(isBoundChildOrigin('side'), true)
+  assert.equal(isBoundChildOrigin('rewind'), false)
+  assert.equal(isBoundChildOrigin(undefined), false)
+  assert.equal(isBoundChildOrigin(null), false)
+})
+
+test('isEmptyEventTypes treats 0.3 action-card and workspace-root events as non-content', () => {
+  // action-cards/decision（卡片关闭/进度记录）与 workspace-root/change（设置
+  // 事件）都不产生消息：纯噪声日志仍判空。
+  assert.equal(isEmptyEventTypes(['action-cards/decision', 'workspace-root/change']), true)
+  assert.equal(isEmptyEventTypes(['permission/preset', 'action-cards/decision']), true)
+  // 掺进任何真实内容立刻非空——白名单纪律不变。
+  assert.equal(isEmptyEventTypes(['workspace-root/change', 'user/message']), false)
+  assert.equal(isEmptyEventTypes(['action-cards/decision', 'assistant/message']), false)
+})
+
+test('subagentDescendantsOf cascades side conversations but never rewind children', () => {
+  const headers = [
+    { id: 'p' },
+    { id: 'sub', origin: 'subagent', parentSession: 'p' },
+    { id: 'side', origin: 'side', parentSession: 'p' },
+    // rewind 顶替已归档的源，生命周期独立；fork 分支 likewise。
+    { id: 'rw', origin: 'rewind', parentSession: 'p' },
+    { id: 'fork', parentSession: 'p' },
+  ]
+  assert.deepEqual(subagentDescendantsOf(headers, 'p'), ['sub', 'side'])
+})
+
+test('sidebar-state classifies side conversations and skips rewind (0.3)', async () => {
+  const { body } = await call('/archived-sessions/sidebar-state')
+  // empty 三态由精判异步落定（前面的用例可能已收敛），这里只锁结构分类。
+  const li = body.lineage['side-1']
+  assert.equal(li.origin, 'side')
+  assert.equal(li.parentSession, 'side-parent')
+  assert.equal(li.delegationDepth, 0)
+  assert.equal(body.lineage['rewind-1'], undefined, 'rewind 按普通会话对待，不产生血缘条目')
+})
+
+test('lineage-tree includes side children with the side flag and excludes rewind', async () => {
+  const { status, body } = await call('/archived-sessions/lineage-tree', { sessionId: 'side-parent' })
+  assert.equal(status, 200)
+  assert.equal(body.nodes.length, 1)
+  assert.equal(body.nodes[0].sessionId, 'side-1')
+  assert.equal(body.nodes[0].side, true, 'side 旗标供客户端徽标分词')
+  assert.equal(body.nodes[0].parentSession, 'side-parent')
+  // rewind 不进任何父会话的绑定子树。
+  const parentTree = await call('/archived-sessions/lineage-tree', { sessionId: 'parent-1' })
+  assert.ok(!JSON.stringify(parentTree.body).includes('"rewind-1"'))
+  assert.equal(parentTree.body.nodes.length, 1)
+  assert.equal(parentTree.body.nodes[0].sessionId, 'sub-1')
+  assert.equal(parentTree.body.nodes[0].side, false)
+})
+
+test('details lineage separates forks, subagents, sides and ignores rewind', async () => {
+  const { status, body } = await call('/archived-sessions/details', { sessionId: 'parent-1' })
+  assert.equal(status, 200, JSON.stringify(body))
+  assert.deepEqual(body.lineage.children, ['fork-1'])
+  assert.deepEqual(body.lineage.subagents, ['sub-1'])
+  assert.deepEqual(body.lineage.sides, [])
+  const sideParent = await call('/archived-sessions/details', { sessionId: 'side-parent' })
+  assert.equal(sideParent.status, 200)
+  assert.deepEqual(sideParent.body.lineage.sides, ['side-1'])
+  assert.deepEqual(sideParent.body.lineage.children, [])
+  assert.deepEqual(sideParent.body.lineage.subagents, [])
 })

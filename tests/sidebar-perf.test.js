@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { deriveKidsByParent, sidebarWatchNeedsRebind } from '../src/client/logic.js'
+import { deriveKidsByParent, deriveKidsKindByParent, sidebarWatchNeedsRebind } from '../src/client/logic.js'
 
 const lineage = (entries) => new Map(entries)
 
@@ -76,4 +76,34 @@ test('sidebarWatchNeedsRebind: a detached root rebinds immediately, not on the n
   const body = { isConnected: true }
   // 上游整树重挂后旧根脱离文档：细监听还挂在死节点上，侧栏会静默停摆。
   assert.equal(sidebarWatchNeedsRebind({ isConnected: false }, body), true)
+})
+// ---- DSH 0.3：徽标构成聚合 ---------------------------------------------------
+
+test('deriveKidsKindByParent reports subagent / side / mixed per parent', () => {
+  const map = lineage([
+    ['a1', { origin: 'subagent', parentSession: 'p1' }],
+    ['s1', { origin: 'side', parentSession: 'p2' }],
+    ['a2', { origin: 'subagent', parentSession: 'p3' }],
+    ['s2', { origin: 'side', parentSession: 'p3' }],
+    ['f1', { origin: null, parentSession: 'p1' }],
+    ['r1', { origin: 'rewind', parentSession: 'p1' }],
+  ])
+  const kinds = deriveKidsKindByParent(map, null, new Set())
+  assert.equal(kinds.get('p1'), 'subagent')
+  assert.equal(kinds.get('p2'), 'side')
+  assert.equal(kinds.get('p3'), 'mixed')
+  // fork / rewind 不构成绑定子会话，不进构成表。
+  assert.equal(kinds.has('f1'), false)
+})
+
+test('deriveKidsKindByParent uses the same trash/purge filter as the count', () => {
+  const map = lineage([
+    ['a1', { origin: 'subagent', parentSession: 'p1' }],
+    ['s1', { origin: 'side', parentSession: 'p1' }],
+  ])
+  // 旁支被软删后，构成回落纯子代理——与计数同一份过滤口径。
+  assert.equal(deriveKidsKindByParent(map, new Set(['s1']), new Set()).get('p1'), 'subagent')
+  assert.equal(deriveKidsKindByParent(map, new Set(), new Set(['s1'])).get('p1'), 'subagent')
+  assert.equal(deriveKidsKindByParent(map, new Set(['a1', 's1']), new Set()).has('p1'), false)
+  assert.equal(deriveKidsKindByParent(null, null, null).size, 0)
 })

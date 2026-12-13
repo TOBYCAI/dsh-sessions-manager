@@ -2,10 +2,21 @@
 //
 // All inputs come from the public list() snapshot — header + sizeBytes — so
 // classification costs zero log decoding, keeping the zero-decode listing
-// design intact. Three kinds:
+// design intact. Kinds:
 //   - subagent: official header.origin === 'subagent' (with parentSession and
 //     a delegationDepth recursion budget, both persisted by the backend)
-//   - fork branch: header.parentSession set without the subagent origin
+//   - side (DSH 0.3+): header.origin === 'side' — a side conversation forked
+//     from another Session. Official semantics match subagent for listing:
+//     hidden from the top-level row list, opened from its source Session
+//     (ui-workspace tree.ts sessionVisible / currentRowSessionId), so it
+//     folds under its parent here too, with its own badge.
+//   - rewind (DSH 0.3+): header.origin === 'rewind' — a child that takes its
+//     source's place after a retracted message. Official semantics: "listed
+//     and used like an ordinary Session"; its parentSession names the ARCHIVED
+//     source. It must NOT fold or badge as a branch — classifyLineage returns
+//     null (ordinary row). Its own detail view still shows the parentSession
+//     edge; the bound-child tree never renders it as a child.
+//   - fork branch: header.parentSession set without a bound-child origin
 //   - empty: the log holds only the generation header
 //
 // v3.7.0 (T1)：体积法**不再对外发布任何空白结论**——它历史上就有假阳性
@@ -58,6 +69,13 @@ const LIFECYCLE_EVENT_TYPES = new Set([
   'schedule/change',
   'session/end-seed',
   'session/title',
+  // 0.3.0-rc.1 的 KNOWN_SESSION_EVENT_TYPES 新增两条（对照 0.2.2-rc.5 逐条 diff）：
+  //   workspace-root/change —— 工作区根切换，与 working-directory/change 同族的设置事件；
+  //   action-cards/decision —— 行动卡片的关闭/进度记录（官方 catalog 标注 log-only，
+  //   「同一张卡的最新事件顶替旧事件」），是卡片状态而非对话内容。
+  // 两者都不构成 user/assistant/tool 内容，放行不削弱「全噪声才算空白」的判定。
+  'workspace-root/change',
+  'action-cards/decision',
 ])
 
 // 注入型事件：`agent/inbox/spliced` 把消息写进下一轮的 inbox。它不是用户输入，
@@ -117,9 +135,21 @@ export function isEmptyEventTypes(events) {
 export const SUBAGENT_CASCADE_LIMIT = 500
 
 /**
- * 子代理后代（issue #18 第 4 条：子代理生命周期跟随父会话）。
+ * 「绑定子会话」origin 判定：subagent 与 side 都跟随源会话生命周期——官方侧栏
+ * 对两者同样不渲染顶层行（ui-workspace tree.ts sessionVisible），导航也一律
+ * 回溯到非绑定祖先（currentRowSessionId）。rewind 不在此列：官方按普通会话列出。
+ * 0.2 的 header 永远不会带 side/rewind，本判定对旧底板行为逐字节不变。
+ * @param {unknown} origin header.origin 原值
+ * @returns {boolean}
+ */
+export function isBoundChildOrigin(origin) {
+  return origin === 'subagent' || origin === 'side'
+}
+
+/**
+ * 绑定子会话后代（issue #18 第 4 条：子代理生命周期跟随父会话；0.3 起旁支同理）。
  *
- * 只认官方 header 的 `origin === 'subagent'` + `parentSession`，零解码：
+ * 只认官方 header 的 `origin === 'subagent' | 'side'` + `parentSession`，零解码：
  * 删除父会话时由宿主把同一份 listEntries 快照传进来，一次扫描算出整棵子树。
  *
  * @param {Array<object>} headers 会话 header 列表（可为 null / 含畸形项）
@@ -132,7 +162,7 @@ export function subagentDescendantsOf(headers, rootId, limit = SUBAGENT_CASCADE_
   if (!root) return []
   const kidsOf = new Map()
   for (const h of Array.isArray(headers) ? headers : []) {
-    if (!h || typeof h !== 'object' || h.id == null || h.origin !== 'subagent') continue
+    if (!h || typeof h !== 'object' || h.id == null || !isBoundChildOrigin(h.origin)) continue
     const id = String(h.id)
     const parent = h.parentSession != null ? String(h.parentSession) : ''
     // 自指 / 空父一律跳过：它们不构成「后代」边。
@@ -159,7 +189,10 @@ export function subagentDescendantsOf(headers, rootId, limit = SUBAGENT_CASCADE_
 
 export function classifyLineage(header) {
   if (!header || typeof header !== 'object') return null
-  const origin = header.origin === 'subagent' ? 'subagent' : null
+  // rewind（0.3+）官方按普通会话列出并使用：不折叠、不打血缘徽标。它的
+  // parentSession 指向已归档的源，若按「有 parentSession 即分支」会误挂成分支。
+  if (header.origin === 'rewind') return null
+  const origin = isBoundChildOrigin(header.origin) ? header.origin : null
   const parentSession = typeof header.parentSession === 'string' && header.parentSession
     ? header.parentSession
     : null

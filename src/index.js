@@ -2149,20 +2149,27 @@ export function apply(ctx) {
       .filter((_, i) => exists[i])
       .map(([path, tool]) => ({ path, tool }))
       .slice(0, MAX_FILES)
-    // lineage：分叉子会话（非 subagent）与子代理（origin==='subagent'），source 去重。
+    // lineage：分叉子会话（分支）、子代理（origin==='subagent'）与旁支（origin==='side'，
+    // 0.3+），source 去重。rewind（0.3+）官方按普通会话顶替已归档的源，不是管理
+    // 意义上的「子会话」，不进任何集合；它自己的详情仍透出 parentSession，
+    // 绑定子树不把它渲染成子节点。
     const lineage = {
       parentSessionId: (meta && typeof meta.parentSession === 'string') ? meta.parentSession : null,
       children: [],
       subagents: [],
+      sides: [],
     }
     const childrenSet = new Set()
     const subagentSet = new Set()
+    const sideSet = new Set()
     try {
       if (typeof sp.list === 'function') {
         for (const entry of await persistence.listEntries()) {
           const h = entry.header
           if (String(h.parentSession) !== String(sid)) continue
-          if (h.origin === 'subagent') subagentSet.add(h.id); else childrenSet.add(h.id)
+          if (h.origin === 'subagent') subagentSet.add(h.id)
+          else if (h.origin === 'side') sideSet.add(h.id)
+          else if (h.origin !== 'rewind') childrenSet.add(h.id)
         }
       }
     } catch (e) { /* best-effort */ }
@@ -2170,12 +2177,15 @@ export function apply(ctx) {
       try {
         sessions.list().forEach((s) => {
           if (String(s.header.parentSession) !== String(sid)) return
-          if (s.header.origin === 'subagent') subagentSet.add(s.id); else childrenSet.add(s.id)
+          if (s.header.origin === 'subagent') subagentSet.add(s.id)
+          else if (s.header.origin === 'side') sideSet.add(s.id)
+          else if (s.header.origin !== 'rewind') childrenSet.add(s.id)
         })
       } catch (e) { /* best-effort */ }
     }
     lineage.children = [...childrenSet]
     lineage.subagents = [...subagentSet]
+    lineage.sides = [...sideSet]
     return {
       sessionId: sid,
       sizeBytes,
@@ -2751,8 +2761,9 @@ export function apply(ctx) {
       },
     }))
 
-    // 子代理血缘树（管理视图数据面）：给定父会话，返回 origin==='subagent'
-    // 的递归子树。DSH 原生目录（ui-subagent）只读，这里补管理能力的数据来源。
+    // 绑定子会话血缘树（管理视图数据面）：给定父会话，返回 origin==='subagent'
+    // 与 'side'（0.3+ 旁支）的递归子树，节点带 side 旗标供徽标区分。DSH 原生
+    // 目录（ui-subagent）只读，这里补管理能力的数据来源。
     // 只读官方 header 血缘字段（parentSession/origin/delegationDepth/createdAt），
     // 标题走 v3.6.2 的纯缓存读取（metaCache/持久索引/权威缓存），未命中入后台
     // 预热、本轮返回 null；请求路径零解码。
@@ -2786,6 +2797,9 @@ export function apply(ctx) {
             headerById.set(id, {
               parentSession: h.parentSession != null ? String(h.parentSession) : null,
               subagent: h.origin === 'subagent',
+              // 0.3+ 旁支：与子代理同样绑定源会话，但徽标分开。rewind 不打旗标
+              // （官方按普通会话列出），其 parentSession 边仍如实保留。
+              side: h.origin === 'side',
               delegationDepth: Number.isFinite(h.delegationDepth) ? h.delegationDepth : null,
               createdAt: typeof h.createdAt === 'number' ? h.createdAt : null,
             })
@@ -2829,10 +2843,11 @@ export function apply(ctx) {
           for (const id of purgedIds) {
             if (!persistedIds.has(id)) headerById.delete(id)
           }
-          // 子代理索引：parentSession → 直接子代理 id 列表（只收 origin==='subagent'）。
+          // 绑定子会话索引：parentSession → 直接子代理 / 旁支 id 列表
+          // （origin==='subagent' 或 'side'；rewind 按普通会话不入树）。
           const kidsOf = new Map()
           for (const [id, h] of headerById) {
-            if (!h.subagent || !h.parentSession) continue
+            if ((!h.subagent && !h.side) || !h.parentSession) continue
             if (!kidsOf.has(h.parentSession)) kidsOf.set(h.parentSession, [])
             kidsOf.get(h.parentSession).push(id)
           }
@@ -2849,6 +2864,7 @@ export function apply(ctx) {
               sessionId: id,
               parentSession: h.parentSession || null,
               delegationDepth: h.delegationDepth,
+              side: !!h.side,
               depth,
               createdAt: h.createdAt || null,
               sizeBytes: sizeById.has(id) ? sizeById.get(id) : null,

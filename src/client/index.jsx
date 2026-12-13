@@ -11,7 +11,7 @@
  */
 
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { aliveSessionCount, applyTagFilter, canDropOnWorkspace, collapsedVisibleTotal, countRenderedVisible, deriveKidsByParent, dragAutoScrollStep, effectiveTitleOf, filterShapeFromSaved, filterSnapshotOf, foldBranches, foldOrphanSubagents, foldSubagents, kidsBadgeA11y, matchWorkspaceFilter, MENU_ICON_KEYS, noticeToastPlan, openSubagentToast, overflowPlan, overlayStarred, PANEL_RENDER_STEP, pathTail, rangeSelectIds, STAR_PATH, remainingRows, sessionForNodes, shortId, shouldHideEmptyGroup, sidebarWatchNeedsRebind, STAR_ICON_KEYS, starMenuIconKey, starMenuLabel, starredOf, subRowLabel, subRowStaggerMs, subTreeHasColdTitle, subTreeWarming, tagDeleteConfirm, titleBackfillDecision, toastDurationFor, unreadMenuIconKey, visibleSlice, workspaceForNodes, WS_GONE, WS_UNGROUPED } from './logic.js'
+import { aliveSessionCount, applyTagFilter, canDropOnWorkspace, cascadeNoun, collapsedVisibleTotal, countRenderedVisible, deriveKidsByParent, deriveKidsKindByParent, dragAutoScrollStep, effectiveTitleOf, filterShapeFromSaved, filterSnapshotOf, foldBranches, foldOrphanSubagents, foldSubagents, isBoundChildInfo, kidsBadgeA11y, kidsKindOf, matchWorkspaceFilter, MENU_ICON_KEYS, noticeToastPlan, openSubagentToast, overflowPlan, overlayStarred, PANEL_RENDER_STEP, pathTail, rangeSelectIds, STAR_PATH, remainingRows, sessionForNodes, shortId, shouldHideEmptyGroup, sidebarWatchNeedsRebind, STAR_ICON_KEYS, starMenuIconKey, starMenuLabel, starredOf, subRowLabel, subRowStaggerMs, subTreeHasColdTitle, subTreeWarming, tagDeleteConfirm, titleBackfillDecision, toastDurationFor, unreadMenuIconKey, visibleSlice, workspaceForNodes, WS_GONE, WS_UNGROUPED } from './logic.js'
 
 export const inject = ['slots']
 
@@ -351,13 +351,14 @@ function dsmCurrentSessionId(svc) {
 // 返回 Promise<'ok' | 'no-service' | 'failed'>：只回 true/false 的话，调用方
 // 只能给出一句「打不开」的笼统提示——用户既不知道为什么，也不知道下一步该
 // 怎么办。区分原因后提示才能说清「去哪儿、做什么」。
-async function dsmOpenSessionById(childId, directParentId) {
+async function dsmOpenSessionById(childId, directParentId, childOrigin) {
   const sid = String(childId || '')
   if (!sid) return 'failed'
   const svc = dsmSessionsService()
   if (!svc) return 'no-service'
   const parent = directParentId ? String(directParentId) : null
-  // 1) 直接选中（对仍在会话列表里的子代理最省事）。
+  // 1) 直接选中（对仍在会话列表里的子代理最省事）。旁支（0.3+）加入来源会话
+  //    的工作区，是正经列表成员，这条路径对它同样成立。
   if (typeof svc.open === 'function') {
     try {
       svc.open(sid)
@@ -367,7 +368,9 @@ async function dsmOpenSessionById(childId, directParentId) {
   }
   // 2) 官方子代理目录路径：父会话头部的目录是 DSH 为子代理准备的导航入口，
   //    这里复用同一个地址契约（parentSessionId 必须是「直接父」，孙代也一样）。
-  if (parent && typeof svc.openSubagent === 'function') {
+  //    旁支不走这条：SubagentAddress 是子代理专属契约，旁支的持久地址就是
+  //    会话 id 本身，第 1 步失败时如实报失败，不拿错误契约碰运气。
+  if (parent && childOrigin !== 'side' && typeof svc.openSubagent === 'function') {
     try {
       if (typeof svc.refreshSubagents === 'function') await svc.refreshSubagents(parent)
       svc.openSubagent({ parentSessionId: parent, childSessionId: sid, mode: 'continuable' })
@@ -1235,13 +1238,13 @@ function SessionPanel({ workspacesSvc }) {
   const canMove = actionCapability('relocateSession', 'move')
   const canRestoreTrash = actionCapability('restoreIndexedSession', 'restoreTrash')
 
-  // issue #18 第 1 条：子代理会话不是「一条可管理的会话」，而是父会话的下属。
-  // 先前它们以顶层行的形式混进「活动 / 全部」，一个重度的多代理工作日能攒出
-  // 上百个「(无标题)」——计数、全选、批量操作全被它们污染。这里统一判定，
-  // 表格计数与顶层行都用它排除；子代理只出现在父会话的「N 子代理」里。
+  // issue #18 第 1 条：绑定子会话（子代理 / 0.3+ 旁支）不是「一条可管理的会话」，
+  // 而是父会话的下属。先前它们以顶层行的形式混进「活动 / 全部」，一个重度的
+  // 多代理工作日能攒出上百个「(无标题)」——计数、全选、批量操作全被它们污染。
+  // 这里统一判定，表格计数与顶层行都用它排除；它们只出现在父会话的折叠徽标里。
   const isSubagentItem = useCallback((item) => {
     const li = item ? lineage[String(item.sessionId)] : null
-    return !!(li && li.origin === 'subagent')
+    return isBoundChildInfo(li)
   }, [lineage])
   // 列表管线仍要拿到子代理行（折叠判定要用它们挂到父会话下），所以保留一份
   // 未过滤的集合；只有「计数 / 顶层行 / 全选」用 topOnly。
@@ -1290,9 +1293,9 @@ function SessionPanel({ workspacesSvc }) {
   // 「回收站」是独立视图，不共用会话列表。
   const showSessionList = filter !== 'trash'
 
-  // 血缘分组：把 origin === 'subagent' 的会话挂到父会话卡片下（可嵌套到孙
-  // 代）。父会话不在当前列表里（被筛选掉 / 已删除 / 跨组）时子会话保持顶层，
-  // 保证「搜得到就一定看得见」，不会因为折叠而消失。
+  // 血缘分组：把绑定子会话（origin === 'subagent' | 'side'，0.3+ 含旁支）挂到
+  // 父会话卡片下（可嵌套到孙代）。父会话不在当前列表里（被筛选掉 / 已删除 /
+  // 跨组）时子会话保持顶层，保证「搜得到就一定看得见」，不会因为折叠而消失。
   // 3.7.0 分支聚拢：先子代理折叠、后分支聚拢（foldBranches 的输入契约——顺序反了
   // 会让分支父行的子代理变孤儿弹回顶层）。链式分支拍平进同一组；缺失父出
   // 「来源：<短ID>」合成头；「一行不丢」由纯函数守恒不变量保证。
@@ -1307,6 +1310,13 @@ function SessionPanel({ workspacesSvc }) {
     const { rows, orphans } = foldOrphanSubagents(br.topList, lineage)
     return { topList: rows, kidsOf: kids.kidsOf, foldedCount: kids.foldedCount, branchGroupsOf: br.branchGroupsOf, branchFolded: br.foldedCount, branchGroupCount: br.groupCount, orphanSubagents: orphans }
   }, [list, lineage, groupByLineage])
+  // 折叠汇总文案的名词：纯子代理 / 纯旁支 / 混合（0.3+）。
+  const foldedNoun = useMemo(() => {
+    const all = []
+    for (const kids of kidsOf.values()) all.push(...kids)
+    const kind = kidsKindOf(all, lineage)
+    return kind === 'side' ? '旁支' : kind === 'mixed' ? '子会话' : '子代理'
+  }, [kidsOf, lineage])
   const { items: visibleTopList, hasMore: hasMoreRows, remaining: remainingRowCount } = useMemo(
     () => visibleSlice(topList, renderLimit),
     [topList, renderLimit],
@@ -1350,15 +1360,17 @@ function SessionPanel({ workspacesSvc }) {
     const kids = kidsOf.get(String(sessionId)) || []
     if (!kids.length) return null
     const open = !!openKids[sessionId] || kidsHit(sessionId)
+    const kind = kidsKindOf(kids, lineage)
+    const noun = kind === 'side' ? '旁支' : kind === 'mixed' ? '子会话' : '子代理'
     return (
       <button
         type="button"
         className="dsm-kids-toggle"
         aria-expanded={open}
-        title={(open ? '收起' : '展开') + ' ' + kids.length + ' 个子代理会话'}
+        title={(open ? '收起' : '展开') + ' ' + kids.length + ' 个' + noun}
         onClick={() => setOpenKids((s) => ({ ...s, [sessionId]: !s[sessionId] }))}
       >
-        {open ? '▾' : '▸'} {kids.length} 子代理
+        {open ? '▾' : '▸'} {kids.length} {noun}
       </button>
     )
   }
@@ -1367,13 +1379,14 @@ function SessionPanel({ workspacesSvc }) {
   // 分支标记 hover 说明来源；空白标记提示去「空白」分类清理。
   // 父会话标题查找走一次性 Map（sessions 会到几百条，每卡片 find 是 O(n²)）。
   const sessionsById = useMemo(() => new Map((sessions || []).map((x) => [String(x.sessionId), x])), [sessions])
-  // issue #18 第 4 条：删除确认框里的「连同 N 个子代理」。按官方血缘字段递归数
+  // issue #18 第 4 条：删除确认框里的「连同 N 个子会话」。按官方血缘字段递归数
   // 一遍（只有对话框打开时才计算一次，列表渲染路径不承担这个成本）。
-  const delCascadeCount = useMemo(() => {
-    if (!delTarget) return 0
+  // 0.3+ 旁支与子代理同样绑定源会话，一并计入；hasSide 供文案选词。
+  const delCascade = useMemo(() => {
+    if (!delTarget) return { count: 0, hasSide: false }
     const childMap = new Map()
     for (const [id, li] of Object.entries(lineage || {})) {
-      if (!li || li.origin !== 'subagent' || !li.parentSession) continue
+      if (!isBoundChildInfo(li) || !li.parentSession) continue
       const p = String(li.parentSession)
       if (!childMap.has(p)) childMap.set(p, [])
       childMap.get(p).push(String(id))
@@ -1381,18 +1394,27 @@ function SessionPanel({ workspacesSvc }) {
     const seen = new Set([String(delTarget.sessionId)])
     const queue = [String(delTarget.sessionId)]
     let n = 0
+    let hasSide = false
     while (queue.length) {
       const cur = queue.shift()
       for (const kid of childMap.get(cur) || []) {
         if (seen.has(kid)) continue
         seen.add(kid); n++; queue.push(kid)
+        const li = lineage[kid]
+        if (li && li.origin === 'side') hasSide = true
       }
     }
-    return n
+    return { count: n, hasSide }
   }, [delTarget, lineage])
+  const delCascadeCount = delCascade.count
+  // 未归属卡片的构成名词：纯子代理 / 纯旁支 / 混合（0.3+）。
+  const orphanNoun = useMemo(() => {
+    const kind = kidsKindOf(orphanSubagents, lineage)
+    return kind === 'side' ? '旁支' : kind === 'mixed' ? '子会话' : '子代理'
+  }, [orphanSubagents, lineage])
   const branchBadge = (sessionId) => {
     const li = lineage[String(sessionId)]
-    if (!li || li.origin === 'subagent' || !li.parentSession) return null
+    if (isBoundChildInfo(li) || !li || !li.parentSession) return null
     const parent = sessionsById.get(String(li.parentSession))
     const label = parent && parent.title ? `分支于：${parent.title}` : `分支会话（来源：${shortId(li.parentSession)}）`
     return <span className="dsm-branch-chip" title={label}>⑂ 分支</span>
@@ -1427,25 +1449,31 @@ function SessionPanel({ workspacesSvc }) {
     if (!kids.length || !(openKids[parentId] || kidsHit(parentId))) return null
     return (
       <div className="dsm-kids">
-        {kids.map((k) => (
-          <div className="dsm-kid" key={k.sessionId}>
-            <div className="dsm-kid-row">
-              <span className="dsm-kid-name" title={k.title || k.sessionId}>{k.title || '(无标题)'}</span>
-              <span className="dsm-kid-meta">{k.archived ? '已归档' : '活动'}{fmtDate(k.createdAt) ? ` · ${fmtDate(k.createdAt)}` : ''}</span>
-              <span className="dsm-kid-acts">
-                <button type="button" className="archv-btn" disabled={busy !== null} title="切换到这个子代理会话（设置面板挡着会话区，关掉即可看到）" onClick={async () => {
-                  const name = k.title || (String(k.sessionId).slice(0, 8) + '…')
-                  const res = await dsmOpenSessionById(k.sessionId, parentId)
-                  const msg = openSubagentToast(res, name, 'panel')
-                  showToast(msg.text, msg.kind)
-                }}>打开</button>
-                <button type="button" className="archv-btn" disabled={busy !== null} onClick={() => act(k.archived ? 'restore' : 'archive', k)}>{k.archived ? '恢复' : '归档'}</button>
-                <button type="button" className="archv-btn archv-del" disabled={busy !== null} title="移入回收站，可在回收站恢复" onClick={() => setDelTarget(k)}>删除</button>
-              </span>
+        {kids.map((k) => {
+          const li = lineage[String(k.sessionId)]
+          const isSide = !!(li && li.origin === 'side')
+          const rowNoun = isSide ? '旁支' : '子代理'
+          return (
+            <div className="dsm-kid" key={k.sessionId}>
+              <div className="dsm-kid-row">
+                <span className="dsm-kid-name" title={k.title || k.sessionId}>{k.title || '(无标题)'}</span>
+                {isSide && <span className="dsm-branch-chip" title="从父会话分叉出的旁支对话（DSH 0.3+），生命周期跟随父会话">⑂ 旁支</span>}
+                <span className="dsm-kid-meta">{k.archived ? '已归档' : '活动'}{fmtDate(k.createdAt) ? ` · ${fmtDate(k.createdAt)}` : ''}</span>
+                <span className="dsm-kid-acts">
+                  <button type="button" className="archv-btn" disabled={busy !== null} title={'切换到这个' + rowNoun + '会话（设置面板挡着会话区，关掉即可看到）'} onClick={async () => {
+                    const name = k.title || (String(k.sessionId).slice(0, 8) + '…')
+                    const res = await dsmOpenSessionById(k.sessionId, parentId, isSide ? 'side' : '')
+                    const msg = openSubagentToast(res, name, 'panel', isSide ? 'side' : '')
+                    showToast(msg.text, msg.kind)
+                  }}>打开</button>
+                  <button type="button" className="archv-btn" disabled={busy !== null} onClick={() => act(k.archived ? 'restore' : 'archive', k)}>{k.archived ? '恢复' : '归档'}</button>
+                  <button type="button" className="archv-btn archv-del" disabled={busy !== null} title="移入回收站，可在回收站恢复" onClick={() => setDelTarget(k)}>删除</button>
+                </span>
+              </div>
+              {(depth || 0) < 4 && renderKids(k.sessionId, (depth || 0) + 1)}
             </div>
-            {(depth || 0) < 4 && renderKids(k.sessionId, (depth || 0) + 1)}
-          </div>
-        ))}
+          )
+        })}
       </div>
     )
   }
@@ -1487,8 +1515,8 @@ function SessionPanel({ workspacesSvc }) {
                 <button type="button" className="archv-btn" disabled={busy !== null} title="切换到这个分支会话（设置面板挡着会话区，关掉即可看到）" onClick={async () => {
                   const name = k.title || (String(k.sessionId).slice(0, 8) + '…')
                   const li = lineage[String(k.sessionId)]
-                  const res = await dsmOpenSessionById(k.sessionId, (li && li.parentSession) || rootId)
-                  const msg = openSubagentToast(res, name, 'panel')
+                  const res = await dsmOpenSessionById(k.sessionId, (li && li.parentSession) || rootId, (li && li.origin) || '')
+                  const msg = openSubagentToast(res, name, 'panel', (li && li.origin) || '')
                   showToast(msg.text, msg.kind)
                 }}>打开</button>
                 <button type="button" className="archv-btn" disabled={busy !== null} onClick={() => act(k.archived ? 'restore' : 'archive', k)}>{k.archived ? '恢复' : '归档'}</button>
@@ -1564,7 +1592,7 @@ function SessionPanel({ workspacesSvc }) {
         setBusy(null)
         const n = delTarget.title || delTarget.sessionId
         const cascaded = Number((r && r.cascaded) || 0)
-        showToast(`已删除 ${n}${cascaded ? `（连同 ${cascaded} 个子代理会话）` : ''}（已移入回收站）`)
+        showToast(`已删除 ${n}${cascaded ? `（连同 ${cascaded} 个${cascadeNoun(lineage, r && r.cascadedIds)}会话）` : ''}（已移入回收站）`)
         const gone = new Set([String(delTarget.sessionId), ...((r && r.cascadedIds) || []).map(String)])
         setDelTarget(null)
         // 删除进入回收站：本地移除这些行（含被连带回收的子代理）+ 单刷回收站，
@@ -1648,10 +1676,11 @@ function SessionPanel({ workspacesSvc }) {
     postJSON('/archived-sessions/trash/restore', { sessionId: sid })
       .then((r) => {
         setTrashBusy(null)
-        // 子代理随父会话一起回来时如实说明，避免用户以为只恢复了一条。
+        // 绑定子会话随父会话一起回来时如实说明，避免用户以为只恢复了一条。
         const cascaded = Number((r && r.cascaded) || 0)
         const base = r && r.workspaceGone ? '已恢复会话（原工作区已删除，会话暂归「未分组」）' : '已恢复会话'
-        showToast(base + (cascaded ? `，连同 ${cascaded} 个子代理会话` : ''))
+        const noun = cascadeNoun(lineage, ((r && r.cascadedResults) || []).map((x) => x && x.sessionId))
+        showToast(base + (cascaded ? `，连同 ${cascaded} 个${noun}会话` : ''))
         loadTrash()
         refresh()
       })
@@ -1734,9 +1763,10 @@ function SessionPanel({ workspacesSvc }) {
       .then((r) => {
         setBusy(null)
         const n = (r && (r.archived || r.restored || r.deleted)) || selIds.length
-        // 批量删默认也级联子代理：如实说明连带回收了多少，避免「数量对不上」。
+        // 批量删默认也级联绑定子会话：如实说明连带回收了多少，避免「数量对不上」。
         const cascaded = Number((r && r.cascaded) || 0)
-        showToast(`已处理 ${n} 个会话${cascaded ? `（连同 ${cascaded} 个子代理会话）` : ''}`)
+        const cascadedIds = ((r && r.results) || []).flatMap((x) => (x && x.cascadedIds) || [])
+        showToast(`已处理 ${n} 个会话${cascaded ? `（连同 ${cascaded} 个${cascadeNoun(lineage, cascadedIds)}会话）` : ''}`)
         refresh()
       })
       .catch((e) => { setBusy(null); setConfirmBatch(false); setError(String((e && e.message) || e)) })
@@ -1922,7 +1952,7 @@ function SessionPanel({ workspacesSvc }) {
               onClick={copyBuildStamp}
             >v{String(capabilities.buildStamp).split('+')[0]}</span>
           : null}
-        {sessions !== null && <span className="archv-count" title={groupByLineage ? '子代理会话折叠在父会话下，不计入此数' : undefined} aria-label={`${totalTopCount} 个会话`}>{totalTopCount}</span>}
+        {sessions !== null && <span className="archv-count" title={groupByLineage ? '子代理与旁支会话折叠在父会话下，不计入此数' : undefined} aria-label={`${totalTopCount} 个会话`}>{totalTopCount}</span>}
         {sessions !== null && (
           <div ref={segRef} className='archv-seg' role='group' aria-label='管理工具'>
             <span ref={segThumbRef} className='archv-seg-thumb' aria-hidden='true' />
@@ -2222,7 +2252,7 @@ function SessionPanel({ workspacesSvc }) {
                 </div>
                 <div className="sess-field">
                   <label className="archv-sr" htmlFor="dsm-group">分组</label>
-                  <select id="dsm-group" value={groupByLineage ? 'lineage' : 'flat'} onChange={(e) => setGroupByLineage(e.target.value === 'lineage')} title="血缘分组：子代理折叠、分支聚拢成组；平铺：与 DSH 原生一致，全部并列">
+                  <select id="dsm-group" value={groupByLineage ? 'lineage' : 'flat'} onChange={(e) => setGroupByLineage(e.target.value === 'lineage')} title="血缘分组：子代理/旁支折叠、分支聚拢成组；平铺：与 DSH 原生一致，全部并列">
                     <option value="lineage">分组：血缘</option>
                     <option value="flat">分组：平铺</option>
                   </select>
@@ -2235,7 +2265,7 @@ function SessionPanel({ workspacesSvc }) {
                 <span className="sess-results-main" role="status">
                   显示 {topList.length - syntheticCount} 个会话
                   {foldedCount || branchFolded
-                    ? `，另有 ${[foldedCount ? `${foldedCount} 个子代理折叠在父会话下` : '', branchFolded ? `${branchFolded} 个分支聚成 ${branchGroupCount} 组` : ''].filter(Boolean).join('、')}`
+                    ? `，另有 ${[foldedCount ? `${foldedCount} 个${foldedNoun}折叠在父会话下` : '', branchFolded ? `${branchFolded} 个分支聚成 ${branchGroupCount} 组` : ''].filter(Boolean).join('、')}`
                     : query || workspaceFilter !== 'all' || tagFilter
                       ? `，共 ${filter === 'archived' ? archivedList.length : filter === 'active' ? activeList.length : filter === 'starred' ? starredList.length : filter === 'empty' ? emptyList.length : totalTopCount} 个`
                       : (topList.length !== list.length ? `，共 ${list.length} 个` : '')}
@@ -2243,7 +2273,7 @@ function SessionPanel({ workspacesSvc }) {
                     <button type="button" className="archv-link-btn" onClick={resetFilters}>重置筛选</button>
                   )}
                   {selectableIds.length > 0 && selIds.length === 0 && (
-                    <button type="button" className="archv-link-btn" title={groupByLineage ? '选中当前列表的会话行（折叠中的子代理与分支成员不会被选中）' : undefined} onClick={selectAll}>全选</button>
+                    <button type="button" className="archv-link-btn" title={groupByLineage ? '选中当前列表的会话行（折叠中的子代理/旁支与分支成员不会被选中）' : undefined} onClick={selectAll}>全选</button>
                   )}
                 </span>
                 {/* T4：计数行右侧的保存筛选控件组。保存 = 抓 {view,workspace,
@@ -2304,7 +2334,7 @@ function SessionPanel({ workspacesSvc }) {
               <span className="sess-btntext">已选 {selIds.length} 项</span>
               {/* issue #18 第 3 条：全选只覆盖当前列表里能单独勾选的行；折叠中的
                   子代理 / 分支成员与合成头不参与，避免「选中了看不见的东西」。 */}
-              <button type="button" className="archv-btn" disabled={selectableIds.length === 0} title={groupByLineage ? '选中当前列表的会话行（折叠中的子代理与分支成员不会被选中）' : undefined} onClick={selectAll}>{allSelected ? '取消全选' : '全选'}</button>
+              <button type="button" className="archv-btn" disabled={selectableIds.length === 0} title={groupByLineage ? '选中当前列表的会话行（折叠中的子代理/旁支与分支成员不会被选中）' : undefined} onClick={selectAll}>{allSelected ? '取消全选' : '全选'}</button>
               {selIds.length > 0 && (
                 <>
                   {filter === 'archived' && (
@@ -2601,12 +2631,13 @@ function SessionPanel({ workspacesSvc }) {
                                   <ul className="dtl-list">{d.files.map((f, i) => <li key={i}><code>{f.path}</code> <span className="dtl-filetool">({f.tool})</span></li>)}</ul>
                                 </div>
                               )}
-                              {d.lineage && (d.lineage.parentSessionId || (d.lineage.children && d.lineage.children.length > 0) || (d.lineage.subagents && d.lineage.subagents.length > 0)) && (
+                              {d.lineage && (d.lineage.parentSessionId || (d.lineage.children && d.lineage.children.length > 0) || (d.lineage.subagents && d.lineage.subagents.length > 0) || (d.lineage.sides && d.lineage.sides.length > 0)) && (
                                 <div className="dtl-sec"><div className="dtl-sec-t">血缘</div>
                                   <div className="dtl-paths">
                                     {d.lineage.parentSessionId && <div>父会话: <code>{d.lineage.parentSessionId}</code></div>}
-                                    {d.lineage.children && d.lineage.children.length > 0 && <div>子会话 ({d.lineage.children.length}): <code>{d.lineage.children.join(', ')}</code></div>}
+                                    {d.lineage.children && d.lineage.children.length > 0 && <div>分支会话 ({d.lineage.children.length}): <code>{d.lineage.children.join(', ')}</code></div>}
                                     {d.lineage.subagents && d.lineage.subagents.length > 0 && <div>子代理 ({d.lineage.subagents.length}): <code>{d.lineage.subagents.join(', ')}</code></div>}
+                                    {d.lineage.sides && d.lineage.sides.length > 0 && <div>旁支 ({d.lineage.sides.length}): <code>{d.lineage.sides.join(', ')}</code></div>}
                                   </div>
                                 </div>
                               )}
@@ -2645,12 +2676,12 @@ function SessionPanel({ workspacesSvc }) {
                             type="button"
                             className="dsm-kids-toggle"
                             aria-expanded={orphanOpen}
-                            title={(orphanOpen ? '收起 ' : '展开 ') + orphanSubagents.length + ' 个未归属的子代理会话'}
+                            title={(orphanOpen ? '收起 ' : '展开 ') + orphanSubagents.length + ' 个未归属的' + orphanNoun + '会话'}
                             onClick={() => setOpenOrphans(!openOrphans)}
                           >
-                            {orphanOpen ? '▾' : '▸'} {orphanSubagents.length} 子代理
+                            {orphanOpen ? '▾' : '▸'} {orphanSubagents.length} {orphanNoun}
                           </button>
-                          <span className="archv-name">未归属的子代理会话</span>
+                          <span className="archv-name">未归属的{orphanNoun}会话</span>
                         </div>
                         <div className="archv-meta">
                           <span className="archv-wtag archv-wgone">父会话不在当前列表</span>
@@ -2661,9 +2692,10 @@ function SessionPanel({ workspacesSvc }) {
                     </div>
                   </div>
                   {orphanOpen && (
-                    <div className="dsm-kids" aria-label="未归属子代理会话">
+                    <div className="dsm-kids" aria-label={'未归属' + orphanNoun + '会话'}>
                       {orphanSubagents.map((k) => {
                         const li = lineage[String(k.sessionId)]
+                        const rowNoun = li && li.origin === 'side' ? '旁支' : '子代理'
                         return (
                           <div className="dsm-kid" key={k.sessionId}>
                             <div className="dsm-kid-row">
@@ -2672,10 +2704,10 @@ function SessionPanel({ workspacesSvc }) {
                               {tagChips(k.sessionId)}
                               <span className="dsm-kid-meta">{k.archived ? '已归档' : '活动'}{fmtDate(k.createdAt) ? ` · ${fmtDate(k.createdAt)}` : ''}</span>
                               <span className="dsm-kid-acts">
-                                <button type="button" className="archv-btn" disabled={busy !== null} title="切换到这个子代理会话（设置面板挡着会话区，关掉即可看到）" onClick={async () => {
+                                <button type="button" className="archv-btn" disabled={busy !== null} title={'切换到这个' + rowNoun + '会话（设置面板挡着会话区，关掉即可看到）'} onClick={async () => {
                                   const name = k.title || (String(k.sessionId).slice(0, 8) + '…')
-                                  const res = await dsmOpenSessionById(k.sessionId, (li && li.parentSession) || null)
-                                  const msg = openSubagentToast(res, name, 'panel')
+                                  const res = await dsmOpenSessionById(k.sessionId, (li && li.parentSession) || null, (li && li.origin) || '')
+                                  const msg = openSubagentToast(res, name, 'panel', (li && li.origin) || '')
                                   showToast(msg.text, msg.kind)
                                 }}>打开</button>
                                 <button type="button" className="archv-btn" disabled={busy !== null} onClick={() => act(k.archived ? 'restore' : 'archive', k)}>{k.archived ? '恢复' : '归档'}</button>
@@ -2709,7 +2741,9 @@ function SessionPanel({ workspacesSvc }) {
             {delCascadeCount > 0 && (
               <label className="dlg-check">
                 <input type="checkbox" checked={cascadeSub} disabled={busy !== null} onChange={(e) => setCascadeSub(e.target.checked)} />
-                <span>同时删除它的 {delCascadeCount} 个子代理会话（子代理生命周期跟随父会话）。取消勾选则保留，它们会收进「未归属的子代理会话」卡片，仍可单独处理。</span>
+                <span>{delCascade.hasSide
+                  ? `同时删除它的 ${delCascadeCount} 个子会话（子代理与旁支的生命周期跟随父会话）。取消勾选则保留，它们会收进「未归属的子会话」卡片，仍可单独处理。`
+                  : `同时删除它的 ${delCascadeCount} 个子代理会话（子代理生命周期跟随父会话）。取消勾选则保留，它们会收进「未归属的子代理会话」卡片，仍可单独处理。`}</span>
               </label>
             )}
             <div className="dlg-actions">
@@ -2897,6 +2931,8 @@ const SIDEBAR_AUG_CSS = `
 .dsm-tag{display:inline-flex;align-items:center;margin-left:auto;padding:1px 7px;border-radius:9px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-tertiary);font-size:10px;font-weight:500;line-height:15px;flex:none;pointer-events:auto;border:none;cursor:default}
 .dsm-tag-fork{cursor:pointer;background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 12%,transparent);color:var(--dsw-alias-state-success-primary);font-weight:600}
 .dsm-tag-fork:hover{background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 20%,transparent)}
+/* 旁支（0.3+）：不可点的血缘标记，紧跟标题，不抢右侧 meta/按钮的位置。 */
+.dsm-tag-side{margin-left:6px;background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 12%,transparent);color:var(--dsw-alias-state-business-primary);font-weight:600}
 .dsm-row-flash{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:-2px;border-radius:8px;transition:outline-color .6s ease}
 /* 徽标/标签统一显隐（对齐「子代理折叠」的节奏）：默认一律隐藏，维持 DSH
    原生行外观；行鼠标悬停或键盘聚焦时才显示标签（.dsm-tag），选中行不再
@@ -4298,15 +4334,20 @@ function installSidebarStatusDots() {
       dsmSaveManual()
     }
     curActive = activeId
-    // 每次 paint 只聚合一次：父会话 id → 子代理数（O(n)，避免每行重算）。
+    // 每次 paint 只聚合一次：父会话 id → 绑定子会话数 / 构成（O(n)，避免每行重算）。
     // 再进一步：这两份派生集合只随权威数据变化，版本号没动就整份复用——
     // 流式输出期间 paint 会被反复触发，而侧栏数据一个字都没变。
     if (derivedCache.version !== dsmStateVersion) {
       const purged = dsmLoadPurged()
-      derivedCache = { version: dsmStateVersion, purged, kids: deriveKidsByParent(dsmLineage, dsmTrashIds, purged) }
+      derivedCache = {
+        version: dsmStateVersion, purged,
+        kids: deriveKidsByParent(dsmLineage, dsmTrashIds, purged),
+        kinds: deriveKidsKindByParent(dsmLineage, dsmTrashIds, purged),
+      }
     }
     const purgedNow = derivedCache.purged
     const kidsByParent = derivedCache.kids
+    const kidsKindByParent = derivedCache.kinds
     const rows = document.querySelectorAll('[role="treeitem"]')
     // 兜底清理：父行被 React 移除 / 复用后残留的子代理容器立刻摘掉，
     // 避免孤儿容器越堆越多。
@@ -4345,7 +4386,7 @@ function installSidebarStatusDots() {
       // 的另一半（用户刚点「新建」的那条对话看不见）。两边口径对齐后，
       // 「藏哪些行」与「计数扣哪些行」才是同一份事实。
       const li = dsmLineage.get(id)
-      const isSub = !!(li && li.origin === 'subagent')
+      const isSub = isBoundChildInfo(li)
       const isEmpty = !!(li && li.empty)
       // React 会复用行 DOM：每次先按当前 id 重置血缘视觉，再按需加回。
       // classList 的 add/remove 对已处于目标状态的行是无操作（不触发
@@ -4374,7 +4415,7 @@ function installSidebarStatusDots() {
       // 行重新可见（已从回收站恢复 / 空白状态消失 / 成为当前会话）：摘掉隐藏
       // 标记，展开计数立刻把这一条还回「可展开」的数量里。
       if (row.hasAttribute(DSM_HIDDEN_ATTR)) row.removeAttribute(DSM_HIDDEN_ATTR)
-      if (!isEmpty && li && li.parentSession && li.origin !== 'subagent') {
+      if (!isEmpty && li && li.parentSession && !isBoundChildInfo(li)) {
         // fork 分支行：绿「⑂ 分支」chip，点击滚动并高亮父会话行。
         // v3.6.2 #3：chip 每次 paint 幂等同步（存在才不建，但 tooltip/父 id
         // 随最新权威数据刷新）——旧实现「创建即定格」，父标题后到时 tooltip
@@ -4460,7 +4501,7 @@ function installSidebarStatusDots() {
           const text = String(kids)
           if (numEl.textContent !== text) numEl.textContent = text
           badge.classList.toggle('dsm-open', open)
-          const label = kidsBadgeA11y(kids, open)
+          const label = kidsBadgeA11y(kids, open, kidsKindByParent.get(id) || 'subagent')
           if (badge.getAttribute('aria-label') !== label) {
             badge.setAttribute('aria-label', label)
             badge.title = label
@@ -4608,7 +4649,7 @@ function installSidebarStatusDots() {
       if (kind === 'purge') {
         await postJSON('/archived-sessions/trash/purge', { sessionId: sid })
         dsmMarkPurged([sid])
-        paintToast('已彻底删除该子代理')
+        paintToast('已彻底删除该子会话')
       } else {
         paintToast('已移入回收站')
       }
@@ -4635,7 +4676,7 @@ function installSidebarStatusDots() {
     const pid = badge && badge.dataset ? badge.dataset.dsmParentId : null
     if (!pid) return
     if (sidebarAdapter.disabled) {
-      paintToast('侧栏适配器已停用（上游结构变化），请改从 设置 → 会话管理 查看子代理')
+      paintToast('侧栏适配器已停用（上游结构变化），请改从 设置 → 会话管理 查看子会话')
       return
     }
     if (dsmSubsOpen.has(pid)) { dsmSubsOpen.delete(pid); dsmSubTrees.delete(pid); dsmSubWarmTries.delete(pid) } else { dsmSubsOpen.add(pid) }
@@ -4680,7 +4721,7 @@ function installSidebarStatusDots() {
     // 签名要带上「预热是否在途」：它从忙转闲时冷行的呈现要从骨架换成终态，
     // 而 nodes 本身可能一个字都没变——不进签名就永远刷不出来。
     const warming = subTreeWarming({ warmPending: dsmWarmPending, refinePending: dsmRefinePending, status: rec.status })
-    const sig = rec.status + '|' + (warming ? 1 : 0) + '|' + flat.map(([n, d]) => [n.sessionId, effTitle(n), n.live ? 1 : 0, n.sizeBytes, d].join(':')).join(';')
+    const sig = rec.status + '|' + (warming ? 1 : 0) + '|' + flat.map(([n, d]) => [n.sessionId, effTitle(n), n.live ? 1 : 0, n.sizeBytes, n.side ? 1 : 0, d].join(':')).join(';')
     if (box.dataset.dsmSig === sig) return
     box.dataset.dsmSig = sig
     // 入场动画只在「刚展开」这一次跑。标题预热到位后整段会重建，若每次都重放
@@ -4688,13 +4729,13 @@ function installSidebarStatusDots() {
     const entering = box.dataset.dsmEntered !== '1'
     box.textContent = ''
     if (rec.status === 'loading' && !flat.length) {
-      const p = document.createElement('div'); p.className = 'dsm-sub-note'; p.textContent = '加载子代理…'; box.appendChild(p); return
+      const p = document.createElement('div'); p.className = 'dsm-sub-note'; p.textContent = '加载子会话…'; box.appendChild(p); return
     }
     if (rec.status === 'error') {
-      const p = document.createElement('div'); p.className = 'dsm-sub-note'; p.textContent = '子代理加载失败：' + (rec.error || '未知错误'); box.appendChild(p); return
+      const p = document.createElement('div'); p.className = 'dsm-sub-note'; p.textContent = '子会话加载失败：' + (rec.error || '未知错误'); box.appendChild(p); return
     }
     if (!flat.length) {
-      const p = document.createElement('div'); p.className = 'dsm-sub-note'; p.textContent = '该会话没有子代理'; box.appendChild(p); return
+      const p = document.createElement('div'); p.className = 'dsm-sub-note'; p.textContent = '该会话没有子会话'; box.appendChild(p); return
     }
     const canPurgeSub = dsmActionCapability('physicalPurge', 'purge')
     for (const [i, [n, depth]] of flat.entries()) {
@@ -4705,21 +4746,29 @@ function installSidebarStatusDots() {
         r.classList.add('dsm-sub-enter')
         r.style.animationDelay = subRowStaggerMs(i) + 'ms'
       }
-      // 整行可点：走官方 sessions.open / openSubagent 打开这个子代理会话。
+      // 整行可点：走官方 sessions.open / openSubagent 打开这个绑定子会话。
       // 行内按钮自己 stopPropagation，不会误触发。
-      r.title = '打开这个子代理会话'
+      const rowNoun = n.side ? '旁支' : '子代理'
+      r.title = '打开这个' + rowNoun + '会话'
       r.addEventListener('click', async () => {
-        const res = await dsmOpenSessionById(n.sessionId, n.parentSession || pid)
+        const res = await dsmOpenSessionById(n.sessionId, n.parentSession || pid, n.side ? 'side' : '')
         if (res === 'ok') return
-        const msg = openSubagentToast(res, n.title, 'sidebar')
+        const msg = openSubagentToast(res, n.title, 'sidebar', n.side ? 'side' : '')
         paintToast(msg.text, msg.kind)
       })
-      const lab = subRowLabel({ title: effTitle(n), sessionId: n.sessionId, warming })
+      const lab = subRowLabel({ title: effTitle(n), sessionId: n.sessionId, warming, origin: n.side ? 'side' : '' })
       const name = document.createElement('span')
       name.className = 'dsm-sub-name' + (lab.kind === 'skeleton' ? ' dsm-sub-skeleton' : lab.kind === 'unnamed' ? ' dsm-sub-unnamed' : '')
       name.textContent = lab.text
       name.title = n.sessionId
       r.appendChild(name)
+      if (n.side) {
+        const sideTag = document.createElement('span')
+        sideTag.className = 'dsm-tag dsm-tag-side'
+        sideTag.textContent = '旁支'
+        sideTag.title = '从父会话分叉出的旁支对话（DSH 0.3+），生命周期跟随父会话'
+        r.appendChild(sideTag)
+      }
       const meta = document.createElement('span')
       meta.className = 'dsm-sub-meta'
       meta.textContent = n.live ? '运行中' : (fmtBytes(n.sizeBytes) || '已结束')

@@ -1,4 +1,4 @@
-// 官方持久投影缓存（`ctx.sessionProjectionCache`）的读取助手 —— 3.8.1 底座换轨。
+// 官方持久投影缓存的读取助手 —— 3.8.1 底座换轨，0.3 适配读面迁移。
 //
 // 背景：0.2.2-rc.3 起 dsh-base 默认挂载 `dsh-session-projection-cache`
 // （`writeEveryEvents: 200` / `writeIntervalMs: 5000`；rc.4 / rc.5 复核仍挂在
@@ -6,6 +6,9 @@
 // 零 I/O** 的冷读面：未实例化的历史会话也能直接看到 `title` 与
 // `sessionListMetadata`（`blank` / `lastPromptAt`），不必让 runtime 把整本日志
 // 解码一遍（`readTitleSnapshots` 的老路径，issue #8 的 90s CPU 就是这么来的）。
+// 0.3.0-rc.1 起缓存服务只保留行级读（checkpointRowsFor*），快照读面迁到
+// `ctx.sessionProjections.getProjectionsFromCache`（返回形状不变）；本模块
+// 两代都认，见 readCachedHints。
 //
 // 纪律（违反任何一条都会退化，改代码前先读）：
 //   1. 缓存**可能过期，但永不超前**——官方写路径先落日志再落缓存。所以一律当
@@ -45,19 +48,24 @@ export function hintsFromValues(values, opts) {
 const FALLBACK_KEYS = Object.freeze(['title', 'sessionListMetadata'])
 
 /**
- * 读一条会话的冷提示（同步、零 I/O）。
+ * 读一条会话的冷提示（同步、零 I/O）。两代读面，先认 0.2 再认 0.3：
  *
- * 先用 `cachedSnapshot(header, summaryKeys())`：这是当前格式代的完整视图；
- * 拿不到时退 `cachedPredecessorTitle(header)`——格式代际（v3→v4）之间缓存里
- * 只剩前代标题，官方也承认它是「可能过期但绝不超前的真实事实」。
+ * - 0.2 世代：`cache.cachedSnapshot(header, summaryKeys())` 是当前格式代的完整
+ *   视图；拿不到时退 `cache.cachedPredecessorTitle(header)`——格式代际（v3→v4）
+ *   之间缓存里只剩前代标题，官方也承认它是「可能过期但绝不超前的真实事实」。
+ * - 0.3 世代：缓存服务不再暴露快照读面（`cachedSnapshot` / `cachedPredecessorTitle`
+ *   双双移除），零 I/O 读统一收进 `registry.getProjectionsFromCache(header, keys,
+ *   options)`，返回同样的 ProjectionSnapshot 形状；前代标题 fallback 换成
+ *   `{ acceptLowerFormatVersion: true }` 的只读 title 选择（官方迁移指南口径）。
+ *
+ * 两代服务都不存在 / 任何异常 → null，调用方回退老路径（纪律 2）。
  *
  * @param {object|undefined|null} cache `ctx.sessionProjectionCache`
- * @param {object|undefined|null} registry `ctx.sessionProjections`（取其 summaryKeys）
+ * @param {object|undefined|null} registry `ctx.sessionProjections`（summaryKeys / 0.3 读面）
  * @param {object|undefined|null} header list 快照里的 SessionHeader
  * @returns {{title: string|null, blank: boolean|null, fromPredecessor: boolean}|null}
  */
 export function readCachedHints(cache, registry, header) {
-  if (!cache || typeof cache !== 'object' || typeof cache.cachedSnapshot !== 'function') return null
   if (!header || typeof header !== 'object') return null
   // 键选择只用官方自己给出的 summary 集合：它随注册/注销变化，不能在这里缓存
   // 常量（拿到未注册的键无害，但拿不到新注册的键就会白丢一次命中）。
@@ -65,13 +73,27 @@ export function readCachedHints(cache, registry, header) {
   try {
     keys = registry && typeof registry.summaryKeys === 'function' ? registry.summaryKeys() : FALLBACK_KEYS
   } catch (e) { keys = FALLBACK_KEYS }
-  let snap = null
-  try { snap = cache.cachedSnapshot(header, keys) } catch (e) { snap = null }
-  if (!snap && typeof cache.cachedPredecessorTitle === 'function') {
-    try { snap = cache.cachedPredecessorTitle(header) } catch (e) { snap = null }
-    return hintsFromValues(snap && snap.values, { fromPredecessor: true })
+  if (cache && typeof cache === 'object' && typeof cache.cachedSnapshot === 'function') {
+    let snap = null
+    try { snap = cache.cachedSnapshot(header, keys) } catch (e) { snap = null }
+    if (!snap && typeof cache.cachedPredecessorTitle === 'function') {
+      try { snap = cache.cachedPredecessorTitle(header) } catch (e) { snap = null }
+      return hintsFromValues(snap && snap.values, { fromPredecessor: true })
+    }
+    return hintsFromValues(snap && snap.values, { fromPredecessor: false })
   }
-  return hintsFromValues(snap && snap.values, { fromPredecessor: false })
+  if (registry && typeof registry === 'object' && typeof registry.getProjectionsFromCache === 'function') {
+    let snap = null
+    try { snap = registry.getProjectionsFromCache(header, keys) } catch (e) { snap = null }
+    if (!snap) {
+      // 前代格式写下的记录只取 title：官方明确其文本在相邻格式 edge 之间不变，
+      // 其余键跨代语义由调用方自担，我们不替官方背书。
+      try { snap = registry.getProjectionsFromCache(header, ['title'], { acceptLowerFormatVersion: true }) } catch (e) { snap = null }
+      return hintsFromValues(snap && snap.values, { fromPredecessor: true })
+    }
+    return hintsFromValues(snap && snap.values, { fromPredecessor: false })
+  }
+  return null
 }
 
 /**

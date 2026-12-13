@@ -94,3 +94,20 @@ test('subRowStaggerMs clamps negative and non-finite indexes to zero', () => {
   assert.equal(subRowStaggerMs(NaN), 0)
   assert.equal(subRowStaggerMs(undefined), 0)
 })
+// ---- DSH 0.3：旁支行文案 -----------------------------------------------------
+
+test('subRowLabel names unnamed side conversations distinctly', () => {
+  assert.equal(subRowLabel({ origin: 'side' }).text, '未命名旁支')
+  assert.equal(subRowLabel({ sessionId: 'abcd1234ef', origin: 'side' }).text, '未命名 · abcd1234')
+  // 三态语义与子代理共享：真标题 / 骨架不受 origin 影响。
+  assert.equal(subRowLabel({ title: 'T', origin: 'side' }).kind, 'title')
+  assert.equal(subRowLabel({ sessionId: 'abcd1234ef', warming: true, origin: 'side' }).kind, 'skeleton')
+})
+
+test('kidsBadgeA11y picks the noun by child composition', () => {
+  assert.equal(kidsBadgeA11y(2, false, 'side'), '展开该会话的 2 个旁支')
+  assert.equal(kidsBadgeA11y(3, true, 'mixed'), '收起该会话的 3 个子会话')
+  assert.equal(kidsBadgeA11y(1, false, 'subagent'), '展开该会话的 1 个子代理')
+  // kind 缺失回落 subagent：0.2 行为逐字节不变。
+  assert.equal(kidsBadgeA11y(1, false), '展开该会话的 1 个子代理')
+})

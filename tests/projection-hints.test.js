@@ -95,3 +95,45 @@ test('cachedTitleOf returns only a usable title string', () => {
   assert.equal(cachedTitleOf({ cachedSnapshot: () => ({ asOfSeq: 4, values: { title: '' } }) }, null, HEADER), null)
   assert.equal(cachedTitleOf(null, null, HEADER), null)
 })
+
+// ---- 0.3 读面迁移：registry.getProjectionsFromCache -------------------------
+
+test('readCachedHints uses the 0.3 registry read face when the cache snapshot API is gone', () => {
+  const calls = []
+  const registry = {
+    summaryKeys: () => new Set(['title', 'sessionListMetadata']),
+    getProjectionsFromCache: (header, keys, options) => {
+      calls.push([header.id, keys, options])
+      if (header.id === 'current') return { asOfSeq: 9, values: { title: '现在', sessionListMetadata: { blank: false } } }
+      if (header.id === 'old' && options && options.acceptLowerFormatVersion) return { asOfSeq: 2, values: { title: '前代标题' } }
+      return undefined
+    },
+  }
+  // 0.3 的缓存服务只剩行级读，cachedSnapshot / cachedPredecessorTitle 双双移除。
+  const cache = { checkpointRowsFor: () => [] }
+  assert.deepEqual(readCachedHints(cache, registry, { id: 'current' }), { title: '现在', blank: false, fromPredecessor: false })
+  // 前代 fallback 只取 title，blank 拿不到 ⇒ null ⇒ 仍走精判。
+  assert.deepEqual(readCachedHints(cache, registry, { id: 'old' }), { title: '前代标题', blank: null, fromPredecessor: true })
+  assert.equal(readCachedHints(cache, registry, { id: 'missing' }), null)
+  assert.equal(cachedTitleOf(cache, registry, { id: 'current' }), '现在')
+  // 前代 fallback 的键选择与选项逐字对齐官方迁移指南。
+  const fallback = calls.find((c) => c[0] === 'old' && c[2])
+  assert.deepEqual(fallback[1], ['title'])
+  assert.equal(fallback[2].acceptLowerFormatVersion, true)
+  // 当前格式代读透传官方 summary 键集（同一实例）。
+  const first = calls.find((c) => c[0] === 'current')
+  assert.ok(first[1] instanceof Set)
+  assert.ok(first[1].has('sessionListMetadata'))
+})
+
+test('readCachedHints prefers the 0.2 cache face when both generations coexist', () => {
+  const cache = { cachedSnapshot: () => ({ asOfSeq: 1, values: { title: '0.2' } }) }
+  const registry = { getProjectionsFromCache: () => { throw new Error('must not be called') } }
+  assert.deepEqual(readCachedHints(cache, registry, HEADER), { title: '0.2', blank: null, fromPredecessor: false })
+})
+
+test('readCachedHints survives a throwing 0.3 registry', () => {
+  const registry = { getProjectionsFromCache: () => { throw new Error('boom') } }
+  assert.equal(readCachedHints(null, registry, HEADER), null)
+  assert.equal(cachedTitleOf(null, registry, HEADER), null)
+})

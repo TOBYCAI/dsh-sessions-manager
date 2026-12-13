@@ -122,13 +122,21 @@ export function starredOf(items) {
   return (items || []).filter((item) => item && item.starred)
 }
 
-// 血缘折叠：把 origin === 'subagent' 的会话挂到父会话下，返回顶层列表 + 父子
-// 映射 + 折叠数量。
+// 「绑定子会话」判定：subagent 与 side（0.3+ 旁支）都跟随源会话——官方侧栏
+// 对两者同样不渲染顶层行，面板折叠 / 计数 / 连带回收同权。rewind 不在此列
+// （官方按普通会话列出，宿主 classifyLineage 对它返回 null，根本不会有记录）。
+// 0.2 的血缘表永远不会出现 side，本判定对旧底板行为逐字节不变。
+export function isBoundChildInfo(info) {
+  return !!(info && (info.origin === 'subagent' || info.origin === 'side'))
+}
+
+// 血缘折叠：把绑定子会话（origin === 'subagent' | 'side'）挂到父会话下，返回
+// 顶层列表 + 父子映射 + 折叠数量。
 //
-// 关键约束：从顶层移除的是「子代理自己」，父会话必须保留在顶层——折叠按钮就
+// 关键约束：从顶层移除的是「子会话自己」，父会话必须保留在顶层——折叠按钮就
 // 渲染在父会话卡片里，父一旦被一起过滤掉，界面上就只剩平铺的子代理，看起来
 // 像「折叠完全没生效」。
-// 父会话不在当前列表（被筛选掉 / 已删除）时子代理保持在顶层，保证搜得到就
+// 父会话不在当前列表（被筛选掉 / 已删除）时子会话保持在顶层，保证搜得到就
 // 看得见。
 export function foldSubagents(items, lineage) {
   const list = items || []
@@ -140,7 +148,7 @@ export function foldSubagents(items, lineage) {
   for (const item of list) {
     const id = String(item.sessionId)
     const info = table[id]
-    const parentId = info && info.origin === 'subagent' && info.parentSession ? String(info.parentSession) : null
+    const parentId = isBoundChildInfo(info) && info.parentSession ? String(info.parentSession) : null
     if (!parentId || parentId === id || !byId.has(parentId)) continue
     if (!kidsOf.has(parentId)) kidsOf.set(parentId, [])
     kidsOf.get(parentId).push(item)
@@ -171,14 +179,15 @@ export function shortId(id) {
 //   unnamed  → 预热已结束仍无标题（老 runtime 没有预热通道 / 日志里就没有
 //              标题事件）：明说「未命名」并带短 ID，多条未命名之间仍可区分。
 //              这里的短 ID **不带省略号**——它是完整展示的短 id，不是被截断的标题。
-export function subRowLabel({ title = '', sessionId = '', warming = false } = {}) {
+export function subRowLabel({ title = '', sessionId = '', warming = false, origin = '' } = {}) {
   const t = typeof title === 'string' ? title.trim() : ''
   if (t) return { kind: 'title', text: t, id: '' }
   const raw = String(sessionId == null ? '' : sessionId)
   const tail = raw.startsWith('session-') ? raw.slice(8) : raw
   const id = tail.length <= 8 ? tail : tail.slice(0, 8)
   if (warming) return { kind: 'skeleton', text: '', id }
-  return { kind: 'unnamed', text: id ? '未命名 · ' + id : '未命名子代理', id }
+  const fallback = origin === 'side' ? '未命名旁支' : '未命名子代理'
+  return { kind: 'unnamed', text: id ? '未命名 · ' + id : fallback, id }
 }
 
 // 预热是否仍在途。除了服务端两个 busy 标志，本地重取在途也算——否则预热刚
@@ -198,9 +207,34 @@ export function subTreeHasColdTitle(nodes) {
 }
 
 // issue #32：徽标收紧成「caret + 数字」的圆角 pill，完整语义交给 aria-label /
-// title —— 视觉省下的宽度不能拿无障碍去换。
-export function kidsBadgeA11y(count, open) {
-  return (open ? '收起' : '展开') + '该会话的 ' + count + ' 个子代理'
+// title —— 视觉省下的宽度不能拿无障碍去换。kind 区分绑定子会话的构成：
+// 纯子代理 / 纯旁支（0.3+）/ 两者混合（「子会话」是两者的上位词）。
+export function kidsBadgeA11y(count, open, kind = 'subagent') {
+  const noun = kind === 'side' ? '个旁支' : kind === 'mixed' ? '个子会话' : '个子代理'
+  return (open ? '收起' : '展开') + '该会话的 ' + count + ' ' + noun
+}
+
+// 一组绑定子会话的构成判定：供徽标文案 / aria 选择名词。空组按 subagent 兜底。
+export function kidsKindOf(kids, lineage) {
+  let hasSub = false
+  let hasSide = false
+  for (const k of kids || []) {
+    const info = k && lineage ? lineage[String(k.sessionId)] : null
+    if (info && info.origin === 'side') hasSide = true
+    else hasSub = true
+  }
+  return hasSub && hasSide ? 'mixed' : hasSide ? 'side' : 'subagent'
+}
+
+// 连带操作（删除 / 恢复）提示文案选词：后代里混进旁支就用上位词「子会话」，
+// 纯子代理保持原词。ids 缺失 / 血缘表认不出一律按「子代理」兜底——宁可沿用
+// 旧词，也不在信息不足时谎称有旁支。
+export function cascadeNoun(lineage, ids) {
+  for (const id of ids || []) {
+    const li = lineage ? lineage[String(id)] : null
+    if (li && li.origin === 'side') return '子会话'
+  }
+  return '子代理'
 }
 
 // 展开动画的逐行延迟：只给前 8 行排队，之后一律同拍。500 节点上限的树不能
@@ -219,8 +253,9 @@ export function subRowStaggerMs(index) {
 //   failed     → 自动切换没成功，给出确定可走的替代路径（侧栏父会话头部的
 //                「/ N」官方子代理目录）
 // where: 'panel'（设置面板内）| 'sidebar'（侧栏注入行）
-export function openSubagentToast(result, name, where) {
-  const label = name || '子代理'
+export function openSubagentToast(result, name, where, origin) {
+  const side = origin === 'side'
+  const label = name || (side ? '旁支' : '子代理')
   if (result === 'ok') {
     return {
       kind: 'ok',
@@ -229,6 +264,16 @@ export function openSubagentToast(result, name, where) {
   }
   if (result === 'no-service') {
     return { kind: 'err', text: '这个 DSH 版本没有开放会话切换接口，请在侧边栏手动切换' }
+  }
+  // 旁支（0.3+）不在子代理目录里：它加入来源会话的工作区，官方入口是来源
+  // 会话的会话面板，失败指引不能指向「/ N」子代理目录。
+  if (side) {
+    return {
+      kind: 'err',
+      text: where === 'sidebar'
+        ? '打不开这个旁支：请选中它的来源会话，从会话面板进入'
+        : '打不开：请在侧边栏选中它的来源会话，从会话面板进入这个旁支',
+    }
   }
   return {
     kind: 'err',
@@ -293,12 +338,13 @@ export function noticeToastPlan(raw, seenIds, max = 2) {
   }
 }
 
-// issue #18 第 1 条：把「父会话不在当前列表」的子代理从顶层行里摘出来。
+// issue #18 第 1 条：把「父会话不在当前列表」的绑定子会话（子代理 / 旁支）从
+// 顶层行里摘出来。
 //
-// foldSubagents 只收「父在列表里」的子代理；其余子代理原先留在顶层平铺成
+// foldSubagents 只收「父在列表里」的子会话；其余原先留在顶层平铺成
 // 一行行「(无标题)」，一个多代理工作日能攒出上百行。这里把它们分成一组，
 // 调用方渲染成一张可展开的卡片——不污染列表，也不丢会话。
-// 输入应为 foldBranches 之后的 topList（分支聚拢不会碰子代理）。
+// 输入应为 foldBranches 之后的 topList（分支聚拢不会碰绑定子会话）。
 export function foldOrphanSubagents(items, lineage) {
   const list = Array.isArray(items) ? items : []
   const table = lineage && typeof lineage === 'object' ? lineage : {}
@@ -307,7 +353,7 @@ export function foldOrphanSubagents(items, lineage) {
   for (const it of list) {
     const id = it && it.sessionId != null ? String(it.sessionId) : ''
     const info = id ? table[id] : null
-    if (info && info.origin === 'subagent') orphans.push(it)
+    if (isBoundChildInfo(info)) orphans.push(it)
     else rows.push(it)
   }
   return { rows, orphans }
@@ -337,14 +383,14 @@ export function ascBranchTime(a, b) {
   return branchTimeKey(a) - branchTimeKey(b) || ta.localeCompare(tb)
 }
 
-// 分支血缘边：lineage[id] 存在、origin 非 subagent、parentSession 非空且不
-// 自指，才返回父 id；否则 null（该行不是分支，不参与聚拢）。
-// 子代理即便漏进输入（上游本该是 foldSubagents 之后的 topList）也被 origin
+// 分支血缘边：lineage[id] 存在、非绑定子会话（subagent / side）、parentSession
+// 非空且不自指，才返回父 id；否则 null（该行不是分支，不参与聚拢）。
+// 绑定子会话即便漏进输入（上游本该是 foldSubagents 之后的 topList）也被 origin
 // 挡下——链上链下两层都锁，绝不入组。
 function branchParentOf(id, table) {
   const info = table[id]
   if (!info || typeof info !== 'object') return null
-  if (info.origin === 'subagent') return null
+  if (isBoundChildInfo(info)) return null
   const p = info.parentSession ? String(info.parentSession) : null
   if (!p || p === id) return null
   return p
@@ -734,18 +780,38 @@ export function overflowPlan(text, more) {
   }
 }
 
-// 父会话 → 子代理数。已进回收站 / 已彻底删除的子代理不计数，否则删完了徽标
-// 数字还挂着。抽成纯函数是为了能脱离 DOM 直接测，也让 paint 里的派生缓存
-// 有一份可核对的口径。
+// 父会话 → 绑定子会话数（子代理 + 0.3+ 旁支）。已进回收站 / 已彻底删除的不
+// 计数，否则删完了徽标数字还挂着。抽成纯函数是为了能脱离 DOM 直接测，也让
+// paint 里的派生缓存有一份可核对的口径。
 export function deriveKidsByParent(lineage, trashIds, purged) {
   const out = new Map()
   if (!lineage || typeof lineage.entries !== 'function') return out
   const trash = trashIds instanceof Set ? trashIds : null
   const gone = purged instanceof Set ? purged : new Set()
   for (const [id, info] of lineage.entries()) {
-    if (!info || info.origin !== 'subagent' || !info.parentSession) continue
+    if (!isBoundChildInfo(info) || !info.parentSession) continue
     if ((trash && trash.has(id)) || gone.has(id)) continue
     out.set(info.parentSession, (out.get(info.parentSession) || 0) + 1)
+  }
+  return out
+}
+
+// 父会话 → 绑定子会话构成（'subagent' | 'side' | 'mixed'）。与 deriveKidsByParent
+// 同一份过滤口径（回收站 / 墓碑不计数），供侧栏徽标 aria 选词。每次 paint 聚合
+// 一次，避免每行重算。
+export function deriveKidsKindByParent(lineage, trashIds, purged) {
+  const out = new Map()
+  if (!lineage || typeof lineage.entries !== 'function') return out
+  const trash = trashIds instanceof Set ? trashIds : null
+  const gone = purged instanceof Set ? purged : new Set()
+  for (const [id, info] of lineage.entries()) {
+    if (!isBoundChildInfo(info) || !info.parentSession) continue
+    if ((trash && trash.has(id)) || gone.has(id)) continue
+    const prev = out.get(info.parentSession)
+    const side = info.origin === 'side'
+    out.set(info.parentSession, prev === undefined ? (side ? 'side' : 'subagent')
+      : prev === 'mixed' ? 'mixed'
+      : (prev === 'side') === side ? prev : 'mixed')
   }
   return out
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { aliveSessionCount, applyTagFilter, ascBranchTime, authoritativeTitleForFirstPaint, branchTimeKey, canDropOnWorkspace, collapsedVisibleTotal, countRenderedVisible, dragAutoScrollStep, effectiveTitleOf, filterShapeFromSaved, filterSnapshotOf, foldBranches, foldOrphanSubagents, foldSubagents, matchWorkspaceFilter, moveNoticeText, noticeToastPlan, openSubagentToast, overflowPlan, pathTail, remainingRows, sessionForNodes, shortId, shouldHideEmptyGroup, PANEL_RENDER_STEP, rangeSelectIds, STAR_ICON_KEYS, starMenuIconKey, MENU_ICON_KEYS, unreadMenuIconKey, visibleSlice, overlayStarred, starMenuLabel, starredOf, tagDeleteConfirm, titleBackfillDecision, TOAST_MAX_MS, TOAST_MIN_MS, toastDurationFor, workspaceForNodes, WS_GONE, WS_UNGROUPED } from '../src/client/logic.js'
+import { aliveSessionCount, applyTagFilter, ascBranchTime, authoritativeTitleForFirstPaint, branchTimeKey, canDropOnWorkspace, collapsedVisibleTotal, countRenderedVisible, dragAutoScrollStep, effectiveTitleOf, filterShapeFromSaved, filterSnapshotOf, cascadeNoun, foldBranches, foldOrphanSubagents, foldSubagents, isBoundChildInfo, kidsKindOf, matchWorkspaceFilter, moveNoticeText, noticeToastPlan, openSubagentToast, overflowPlan, pathTail, remainingRows, sessionForNodes, shortId, shouldHideEmptyGroup, PANEL_RENDER_STEP, rangeSelectIds, STAR_ICON_KEYS, starMenuIconKey, MENU_ICON_KEYS, unreadMenuIconKey, visibleSlice, overlayStarred, starMenuLabel, starredOf, tagDeleteConfirm, titleBackfillDecision, TOAST_MAX_MS, TOAST_MIN_MS, toastDurationFor, workspaceForNodes, WS_GONE, WS_UNGROUPED } from '../src/client/logic.js'
 
 test('authoritative title only corrects the first cold paint', () => {
   assert.equal(authoritativeTitleForFirstPaint({ firstPaint: true, rendered: '旧 header', authoritative: '最新标题' }), '最新标题')
@@ -1017,4 +1017,60 @@ test('rangeSelectIds selects inclusive selectable rows and skips synthetic heads
   assert.deepEqual(rangeSelectIds(rows, 's3', 's1'), ['s1', 's2', 's3'])
   assert.deepEqual(rangeSelectIds(rows, 'missing', 's2'), ['s2'])
   assert.deepEqual(rangeSelectIds(rows, null, 's2'), ['s2'])
+})
+
+// ---- DSH 0.3：绑定子会话（subagent | side）----------------------------------
+
+test('foldSubagents folds side conversations under their source like subagents', () => {
+  const items = [{ sessionId: 'src' }, { sessionId: 'side-1' }, { sessionId: 'sub-1' }, { sessionId: 'rw-1' }]
+  const lineage = {
+    'side-1': { origin: 'side', parentSession: 'src', delegationDepth: 0, empty: false },
+    'sub-1': { origin: 'subagent', parentSession: 'src', delegationDepth: 1, empty: false },
+    // rewind 在 classifyLineage 就返回 null，这里即使混进血缘表也不折叠。
+    'rw-1': { origin: 'rewind', parentSession: 'src', delegationDepth: 0, empty: false },
+  }
+  const { topList, kidsOf, foldedCount } = foldSubagents(items, lineage)
+  assert.deepEqual(topList.map((x) => x.sessionId), ['src', 'rw-1'])
+  assert.equal(foldedCount, 2)
+  assert.deepEqual((kidsOf.get('src') || []).map((x) => x.sessionId), ['side-1', 'sub-1'])
+})
+
+test('isBoundChildInfo recognizes both bound origins and rejects the rest', () => {
+  assert.equal(isBoundChildInfo({ origin: 'subagent' }), true)
+  assert.equal(isBoundChildInfo({ origin: 'side' }), true)
+  assert.equal(isBoundChildInfo({ origin: 'rewind' }), false)
+  assert.equal(isBoundChildInfo({ origin: null }), false)
+  assert.equal(isBoundChildInfo(null), false)
+  assert.equal(isBoundChildInfo(undefined), false)
+})
+
+test('kidsKindOf and cascadeNoun pick the hypernym only when sides are present', () => {
+  const lineage = {
+    sub: { origin: 'subagent' },
+    side: { origin: 'side' },
+  }
+  assert.equal(kidsKindOf([{ sessionId: 'sub' }], lineage), 'subagent')
+  assert.equal(kidsKindOf([{ sessionId: 'side' }], lineage), 'side')
+  assert.equal(kidsKindOf([{ sessionId: 'sub' }, { sessionId: 'side' }], lineage), 'mixed')
+  assert.equal(kidsKindOf([], lineage), 'subagent')
+  // 级联提示：纯子代理沿用旧词；混进旁支用上位词「子会话」。
+  assert.equal(cascadeNoun(lineage, ['sub']), '子代理')
+  assert.equal(cascadeNoun(lineage, ['sub', 'side']), '子会话')
+  // 信息不足一律按「子代理」兜底，绝不谎称有旁支。
+  assert.equal(cascadeNoun(lineage, ['unknown']), '子代理')
+  assert.equal(cascadeNoun(null, ['side']), '子代理')
+  assert.equal(cascadeNoun(lineage, null), '子代理')
+})
+
+test('openSubagentToast side guidance points at the source session panel, not the /N catalog', () => {
+  for (const where of ['panel', 'sidebar']) {
+    const m = openSubagentToast('failed', '', where, 'side')
+    assert.equal(m.kind, 'err')
+    assert.ok(m.text.includes('旁支'), m.text)
+    assert.ok(m.text.includes('来源会话'), m.text)
+    assert.ok(!m.text.includes('/ N'), '旁支不在子代理目录里，不能指向「/ N」')
+  }
+  assert.ok(openSubagentToast('ok', '', 'panel', 'side').text.includes('旁支'))
+  // 未传 origin 的旧调用行为不变。
+  assert.ok(openSubagentToast('ok', '', 'panel').text.includes('子代理'))
 })
