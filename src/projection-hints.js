@@ -97,6 +97,71 @@ export function readCachedHints(cache, registry, header) {
 }
 
 /**
+ * 探测当前宿主暴露的投影缓存读面世代：
+ *   - '0.2'：cache.cachedSnapshot
+ *   - '0.3'：registry.getProjectionsFromCache
+ *   - 'none'：两者皆无
+ * @param {object|undefined|null} cache
+ * @param {object|undefined|null} registry
+ * @returns {'0.2'|'0.3'|'none'}
+ */
+export function detectProjectionReadFace(cache, registry) {
+  if (cache && typeof cache === 'object' && typeof cache.cachedSnapshot === 'function') return '0.2'
+  if (registry && typeof registry === 'object' && typeof registry.getProjectionsFromCache === 'function') return '0.3'
+  return 'none'
+}
+
+/**
+ * 构造一次列表扫描共用的只读投影助手：在循环外一次性解析读面世代与
+ * `summaryKeys()`，避免对每条会话重复查找服务与计算键集。
+ * @param {object|undefined|null} cache
+ * @param {object|undefined|null} registry
+ */
+export function createCachedHintsReader(cache, registry) {
+  const face = detectProjectionReadFace(cache, registry)
+  if (face === 'none') {
+    return {
+      face,
+      hintsOf: () => null,
+      titleOf: () => null,
+    }
+  }
+  let keys
+  try {
+    keys = registry && typeof registry.summaryKeys === 'function' ? registry.summaryKeys() : FALLBACK_KEYS
+  } catch (e) { keys = FALLBACK_KEYS }
+
+  const hintsOf = (header) => {
+    if (!header || typeof header !== 'object') return null
+    if (face === '0.2') {
+      let snap = null
+      try { snap = cache.cachedSnapshot(header, keys) } catch (e) { snap = null }
+      if (!snap && typeof cache.cachedPredecessorTitle === 'function') {
+        try { snap = cache.cachedPredecessorTitle(header) } catch (e) { snap = null }
+        return hintsFromValues(snap && snap.values, { fromPredecessor: true })
+      }
+      return hintsFromValues(snap && snap.values, { fromPredecessor: false })
+    }
+    let snap = null
+    try { snap = registry.getProjectionsFromCache(header, keys) } catch (e) { snap = null }
+    if (!snap) {
+      try { snap = registry.getProjectionsFromCache(header, ['title'], { acceptLowerFormatVersion: true }) } catch (e) { snap = null }
+      return hintsFromValues(snap && snap.values, { fromPredecessor: true })
+    }
+    return hintsFromValues(snap && snap.values, { fromPredecessor: false })
+  }
+
+  return {
+    face,
+    hintsOf,
+    titleOf: (header) => {
+      const hints = hintsOf(header)
+      return hints && hints.title ? hints.title : null
+    },
+  }
+}
+
+/**
  * 只取标题（列表构建用）。非空串才算命中，其余一律 null = 未知。
  * @param {object|undefined|null} cache
  * @param {object|undefined|null} registry

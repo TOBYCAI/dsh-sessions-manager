@@ -6,7 +6,7 @@
 //   - 服务缺失 / 形状不认识 / 抛异常 → null，行为与 3.8.0 逐字节等同。
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { cachedTitleOf, hintsFromValues, readCachedHints } from '../src/projection-hints.js'
+import { cachedTitleOf, createCachedHintsReader, detectProjectionReadFace, hintsFromValues, readCachedHints } from '../src/projection-hints.js'
 
 const HEADER = { id: 's1', version: 4, createdAt: 1000, cwd: '/w', isSeeded: false }
 
@@ -136,4 +136,26 @@ test('readCachedHints survives a throwing 0.3 registry', () => {
   const registry = { getProjectionsFromCache: () => { throw new Error('boom') } }
   assert.equal(readCachedHints(null, registry, HEADER), null)
   assert.equal(cachedTitleOf(null, registry, HEADER), null)
+})
+
+test('detectProjectionReadFace and createCachedHintsReader resolve 0.3 face and summaryKeys once per batch', () => {
+  let summaryCalls = 0
+  const registry = {
+    summaryKeys: () => { summaryCalls += 1; return new Set(['title', 'sessionListMetadata']) },
+    getProjectionsFromCache: (header, keys, options) => {
+      if (header.id === 'a') return { asOfSeq: 1, values: { title: 'A', sessionListMetadata: { blank: false } } }
+      if (header.id === 'b' && options && options.acceptLowerFormatVersion) return { asOfSeq: 1, values: { title: 'B-old' } }
+      return null
+    },
+  }
+  assert.equal(detectProjectionReadFace({ checkpointRowsFor: () => [] }, registry), '0.3')
+  assert.equal(detectProjectionReadFace({ cachedSnapshot: () => null }, registry), '0.2')
+  assert.equal(detectProjectionReadFace(null, null), 'none')
+
+  const reader = createCachedHintsReader({ checkpointRowsFor: () => [] }, registry)
+  assert.equal(reader.face, '0.3')
+  assert.deepEqual(reader.hintsOf({ id: 'a' }), { title: 'A', blank: false, fromPredecessor: false })
+  assert.equal(reader.titleOf({ id: 'b' }), 'B-old')
+  assert.equal(reader.titleOf({ id: 'missing' }), null)
+  assert.equal(summaryCalls, 1)
 })

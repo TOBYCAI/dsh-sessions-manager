@@ -1948,7 +1948,7 @@ function SessionPanel({ workspacesSvc }) {
               className="archv-stamp"
               role="button"
               aria-label="复制完整版本号"
-              title={capabilities.buildStamp}
+              title={capabilities.buildStamp + (capabilities.projectionReadFace && capabilities.projectionReadFace !== 'none' ? ` · 投影 ${capabilities.projectionReadFace}` : '')}
               onClick={copyBuildStamp}
             >v{String(capabilities.buildStamp).split('+')[0]}</span>
           : null}
@@ -2634,7 +2634,7 @@ function SessionPanel({ workspacesSvc }) {
                               {d.lineage && (d.lineage.parentSessionId || (d.lineage.children && d.lineage.children.length > 0) || (d.lineage.subagents && d.lineage.subagents.length > 0) || (d.lineage.sides && d.lineage.sides.length > 0)) && (
                                 <div className="dtl-sec"><div className="dtl-sec-t">血缘</div>
                                   <div className="dtl-paths">
-                                    {d.lineage.parentSessionId && <div>父会话: <code>{d.lineage.parentSessionId}</code></div>}
+                                    {d.lineage.parentSessionId && <div>父会话: <code>{d.lineage.parentSessionId}</code>{d.lineage.origin === 'rewind' && <span className='maint-note'>（回退会话，按独立会话展示）</span>}</div>}
                                     {d.lineage.children && d.lineage.children.length > 0 && <div>分支会话 ({d.lineage.children.length}): <code>{d.lineage.children.join(', ')}</code></div>}
                                     {d.lineage.subagents && d.lineage.subagents.length > 0 && <div>子代理 ({d.lineage.subagents.length}): <code>{d.lineage.subagents.join(', ')}</code></div>}
                                     {d.lineage.sides && d.lineage.sides.length > 0 && <div>旁支 ({d.lineage.sides.length}): <code>{d.lineage.sides.join(', ')}</code></div>}

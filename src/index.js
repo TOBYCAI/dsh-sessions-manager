@@ -30,7 +30,7 @@ import { detectCapabilities, requireCapability } from './compat/capabilities.js'
 import { pathOwnsSession } from './path-guard.js'
 import { purgeSessionArtifacts, moveSessionToCwd } from './handle-era-ops.js'
 import { classifyLineage, emptyScanCandidate, isEmptyEventTypes, subagentDescendantsOf, EMPTY_DECODE_LIMIT } from './lineage.js'
-import { cachedTitleOf, readCachedHints } from './projection-hints.js'
+import { createCachedHintsReader, detectProjectionReadFace } from './projection-hints.js'
 
 // 构建指纹：build.mjs 以 define 在编译期注入；直接以源码运行（测试）时为 'dev'。
 // 用途：capabilities 带出 buildStamp，一眼判断「运行中的 host 是不是这份构建」——
@@ -268,13 +268,8 @@ export function apply(ctx) {
   //   1. 服务不存在（0.1.7 / 0.2.0 早期）→ null，行为与 3.8.0 完全一致；
   //   2. 只当提示用（缓存可能过期但永不超前），title 为空仍是「未知」→ 交预热；
   //   3. blank 只做单向预筛（见 projection-hints.js 的说明）。
-  function cachedHintsOf(header) {
-    if (!header || typeof header !== 'object') return null
-    try { return readCachedHints(ctx.get('sessionProjectionCache'), ctx.get('sessionProjections'), header) } catch (e) { return null }
-  }
-
-  function cachedTitleOfHeader(header) {
-    try { return cachedTitleOf(ctx.get('sessionProjectionCache'), ctx.get('sessionProjections'), header) } catch (e) { return null }
+  function createHintsReader() {
+    try { return createCachedHintsReader(ctx.get('sessionProjectionCache'), ctx.get('sessionProjections')) } catch (e) { return { face: 'none', hintsOf: () => null, titleOf: () => null } }
   }
 
   // 持久缓存只服务**冷会话**：live 会话的标题以注册表投影为准（上游也这么分：
@@ -1662,12 +1657,13 @@ export function apply(ctx) {
     //   ④ 后台预热（整本解码，只兜最后一批）
     // ①② 都是同步的，且命中即从「需要补齐」里摘掉：大库冷启动不再把每条历史
     // 会话都推给 readTitleSnapshots（issue #8 的 90s CPU 来源）。
+    const hintsReader = createHintsReader()
     const projectionMeta = new Map()
     const unresolved = []
     for (const id of missing) {
       const entry = entryById.get(id)
       const header = entry && entry.header ? entry.header : null
-      const title = projectionTitleOf(live, id) || (isLiveSession(live, id) ? null : cachedTitleOfHeader(header))
+      const title = projectionTitleOf(live, id) || (isLiveSession(live, id) ? null : hintsReader.titleOf(header))
       // 只信非空字符串：null = 未知（cell 可能还没折叠），继续往下走。
       if (title == null) { unresolved.push(id); continue }
       const meta = {
@@ -1830,9 +1826,10 @@ export function apply(ctx) {
     // 官方持久投影缓存的冷提示（同步、零 I/O）。标题与 blank 共用同一次读取——
     // 每条会话只查一次表，别在下面的血缘循环里再查一遍。
     // 必须声明在 if 之外：血缘循环对所有 entries 都要读它。
+    const hintsReader = createHintsReader()
     const hintsById = new Map()
     for (const entry of entries) {
-      const hints = cachedHintsOf(entry.header)
+      const hints = hintsReader.hintsOf(entry.header)
       if (hints) hintsById.set(String(entry.id), hints)
     }
     if (ids.length) {
@@ -2154,6 +2151,7 @@ export function apply(ctx) {
     // 意义上的「子会话」，不进任何集合；它自己的详情仍透出 parentSession，
     // 绑定子树不把它渲染成子节点。
     const lineage = {
+      origin: (meta && typeof meta.origin === 'string') ? meta.origin : null,
       parentSessionId: (meta && typeof meta.parentSession === 'string') ? meta.parentSession : null,
       children: [],
       subagents: [],
@@ -2245,7 +2243,9 @@ export function apply(ctx) {
             }
           }
         } catch (e) { /* 老客户端不带 body：保留上一次记录 */ }
-        json(res, { ...capabilities, buildStamp: BUILD_STAMP, clientMenu: clientMenuProbe, clientUi: clientUiProbe })
+        let projectionReadFace = 'none'
+        try { projectionReadFace = detectProjectionReadFace(ctx.get('sessionProjectionCache'), ctx.get('sessionProjections')) } catch (e) { /* best-effort */ }
+        json(res, { ...capabilities, buildStamp: BUILD_STAMP, projectionReadFace, clientMenu: clientMenuProbe, clientUi: clientUiProbe })
       },
     }))
 
