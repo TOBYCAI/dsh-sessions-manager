@@ -49,7 +49,8 @@ jobs:
         run: |
           DIST=$(npm view @deepseek-ai/dsh dist-tags --json --registry https://registry.npmjs.org)
           VERSIONS=$(echo "$DIST" | jq -c '[.latest, .next, .alpha] | unique | map(select(. != null))')
-          PRERELEASE=$(curl -fsSL https://api.github.com/repos/deepseek-ai/deepseek-harness/releases | jq -r '[.[] | select(.prerelease and (.draft | not))][0].tag_name // empty')
+          # prerelease 取 npm dist-tags.next（GitHub releases/contents 已不对外可靠提供）
+          PRERELEASE=$(echo "$DIST" | jq -r '.next // empty')
           echo "latest=$(echo "$DIST" | jq -r .latest)" >> "$GITHUB_OUTPUT"
           echo "matrix=$VERSIONS" >> "$GITHUB_OUTPUT"
           echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
@@ -71,10 +72,10 @@ jobs:
         if: needs.resolve-versions.outputs.prerelease != ''
         run: node scripts/check-upstream-contract.mjs "${{ needs.resolve-versions.outputs.prerelease }}"
 
-  # 真实 runtime 集成冒烟：clone 官方 prerelease tag → pnpm 安装并构建 →
+  # 真实 runtime 集成冒烟：按 npm dist-tags.next 真实安装官方发布包 →
   # 用官方 JSONL 后端跑 scripts/compat-runtime.mjs（list/stat/bounded read/
-  # 单次 close/能力门控）。上游构建偶发不稳定，job 级 continue-on-error，
-  # 但失败仍会开 issue 留痕——静态契约检查不能替代运行验证。
+  # 单次 close/能力门控）。monorepo tag 不对外可靠提供，故不再 clone 源码构建。
+  # job 级 continue-on-error，但失败仍会开 issue 留痕——静态契约检查不能替代运行验证。
   upstream-integration:
     name: upstream runtime smoke ${{ needs.resolve-versions.outputs.prerelease }}
     needs: [resolve-versions]
@@ -88,24 +89,22 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '24'
-      - name: Checkout official harness at prerelease tag
-        uses: actions/checkout@v4
-        with:
-          repository: deepseek-ai/deepseek-harness
-          ref: ${{ needs.resolve-versions.outputs.prerelease }}
-          path: harness
-      - name: Install harness workspace
-        working-directory: harness
+          node-version: '22'
+      - name: Install official runtime bundles from npm
         run: |
-          corepack enable
-          pnpm install --frozen-lockfile
-      - name: Build harness packages
-        working-directory: harness
-        run: pnpm -r build
+          V="${{ needs.resolve-versions.outputs.prerelease }}"
+          mkdir -p runtime
+          npm install --prefix runtime --no-audit --no-fund \
+            @deepseek-ai/cordis@~4.2.0 \
+            "@deepseek-ai/dsh-session-persistence@$V" \
+            "@deepseek-ai/dsh-session-persistence-jsonl@$V" \
+            "@deepseek-ai/dsh-storage@$V" \
+            "@deepseek-ai/dsh-storage-domain@$V" \
+            "@deepseek-ai/dsh-storage-json@$V" \
+            "@deepseek-ai/dsh-workspace@$V"
       - name: Run real-runtime compat smoke
         id: smoke
-        run: node scripts/compat-runtime.mjs "$GITHUB_WORKSPACE/harness"
+        run: node scripts/compat-runtime.mjs "$GITHUB_WORKSPACE/runtime"
       - name: Open/update issue on failure
         if: steps.smoke.outcome == 'failure'
         uses: actions/github-script@v7

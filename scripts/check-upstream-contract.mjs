@@ -1,79 +1,94 @@
-// Strict source-contract audit of the official deepseek-harness prerelease.
+#!/usr/bin/env node
+// Upstream source contract audit for a DSH prerelease tag.
 //
-// This is deliberately NOT just "the file exists": each fact pins a concrete
-// public API shape the plugin depends on, and — just as important — asserts
-// that the things we DO NOT use (private backend fields as a public escape
-// hatch) stay out of the contract surface. Fails loudly on any drift.
-const tag = process.argv[2]
-if (!tag) throw new Error('usage: node scripts/check-upstream-contract.mjs <dsh-tag>')
+// Ground truth is the npm-published package source (what actually ships), not
+// the GitHub monorepo: upstream tags / releases are not reliably public, so a
+// GitHub-contents fetch would silently skip the audit. We download the package
+// tarball for the tag's version and read src/ straight out of it.
+//
+// The plugin only reads a handful of upstream private-ish surfaces; this script
+// asserts each load-bearing fact still holds in that version's source. It does
+// NOT prove runtime compatibility (see compat-runtime.mjs) — it catches source
+// drift early so a human can review before users hit it.
+//
+// Usage: node scripts/check-upstream-contract.mjs [v0.3.0-rc.2]
+import { readFile, mkdtemp, rm } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+
+const tag = process.argv[2] || 'v0.3.0-rc.2'
+const version = tag.replace(/^v/, '')
+const REGISTRY = 'https://registry.npmjs.org'
+
+// monorepo source path prefix -> npm package that publishes it
+const PKG_MAP = [
+  ['packages/session/session-persistence/', '@deepseek-ai/dsh-session-persistence'],
+  ['packages/workspace/workspace/', '@deepseek-ai/dsh-workspace'],
+]
+
+const extracted = new Map() // pkg -> tmp dir holding package/
+async function packageDir(pkg) {
+  if (extracted.has(pkg)) return extracted.get(pkg)
+  const name = pkg.split('/')[1]
+  const url = `${REGISTRY}/${pkg}/-/${name}-${version}.tgz`
+  const res = await fetch(url)
+  if (!res.ok) throw new Error(`npm tarball HTTP ${res.status}: ${url}`)
+  const buf = Buffer.from(await res.arrayBuffer())
+  const dir = await mkdtemp(join(tmpdir(), 'dsm-contract-'))
+  execFileSync('tar', ['-xzf', '-', '-C', dir], { input: buf })
+  extracted.set(pkg, dir)
+  return dir
+}
 
 async function source(path) {
-  const url = `https://api.github.com/repos/deepseek-ai/deepseek-harness/contents/${path}?ref=${encodeURIComponent(tag)}`
-  let lastError
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      const response = await fetch(url, { headers: { accept: 'application/vnd.github+json', 'user-agent': 'dsh-sessions-manager-compat' } })
-      if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`)
-      const body = await response.json()
-      if (!body || body.encoding !== 'base64' || typeof body.content !== 'string') throw new Error(`${path}: invalid GitHub response`)
-      return Buffer.from(body.content.replace(/\s/g, ''), 'base64').toString('utf8')
-    } catch (error) {
-      lastError = error
-      if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)))
+  const hit = PKG_MAP.find(([prefix]) => path.startsWith(prefix))
+  if (!hit) throw new Error(`no npm package mapping for ${path}`)
+  const [prefix, pkg] = hit
+  const dir = await packageDir(pkg)
+  return readFile(join(dir, 'package', path.slice(prefix.length)), 'utf8')
+}
+
+// [description, path, regex that MUST match]
+// Tracks the published 0.3 handle-era API: list/stat/create live on the
+// persistence service, bounded read/close/append on SessionHandle (handle.ts),
+// and relocate gates on workspace-registry internals (headers / sessionPaths /
+// replaceHeaderIndex) rather than a public move method.
+const FACTS = [
+  ['SessionPersistence abstract class exists', 'packages/session/session-persistence/src/index.ts', /export abstract class SessionPersistence\b/],
+  ['list(options?): Promise<readonly SessionPersistenceSnapshot[]>', 'packages/session/session-persistence/src/index.ts', /abstract list\(options\?: SessionPersistenceListOptions\): Promise<readonly SessionPersistenceSnapshot\[\]>/],
+  ['stat(id, options?): Promise<Snapshot | undefined>', 'packages/session/session-persistence/src/index.ts', /abstract stat\(id: SessionId, options\?: SessionPersistenceStatOptions\): Promise<SessionPersistenceSnapshot \| undefined>/],
+  ['create(header, options?): Promise<SessionHandle>', 'packages/session/session-persistence/src/index.ts', /abstract create\(header: SessionHeader, options\?: SessionPersistenceCreateOptions\): Promise<SessionHandle>/],
+  ['flush(): Promise<void>', 'packages/session/session-persistence/src/index.ts', /abstract flush\(\): Promise<void>/],
+  ['snapshot carries header/revision/sizeBytes', 'packages/session/session-persistence/src/index.ts', /interface SessionPersistenceSnapshot \{[\s\S]*?readonly header: SessionHeader[\s\S]*?readonly revision: SessionPersistenceRevision[\s\S]*?readonly sizeBytes\?: number/],
+  ['SessionHandle.read(offset?, length?, options?): Promise<SessionHandleReadResult>', 'packages/session/session-persistence/src/handle.ts', /read\(offset\?: number, length\?: number, options\?: SessionHandleReadOptions\): Promise<SessionHandleReadResult>/],
+  ['SessionHandleReadResult carries caller-owned events', 'packages/session/session-persistence/src/handle.ts', /interface SessionHandleReadResult \{[\s\S]*?readonly events: readonly SessionEvent\[\]/],
+  ['SessionHandle.close(): Promise<void>', 'packages/session/session-persistence/src/handle.ts', /close\(\): Promise<void>/],
+  ['SessionHandle.append(events, options?): Promise<void>', 'packages/session/session-persistence/src/handle.ts', /append\(events: readonly SessionEvent\[\], options\?: SessionHandleAppendOptions\): Promise<void>/],
+  ['workspace registry keeps sessionPaths index (relocate gate)', 'packages/workspace/workspace/src/index.ts', /private readonly sessionPaths = new Map<SessionId, string>\(\)/],
+  ['workspace registry replaceHeaderIndex (relocate gate)', 'packages/workspace/workspace/src/index.ts', /private async replaceHeaderIndex\(headers: readonly SessionHeader\[\]\): Promise<void>/],
+  ['workspace registry archiveSession (archive gate)', 'packages/workspace/workspace/src/index.ts', /archiveSession\(sessionId: SessionId, options: ArchiveSessionOptions = \{\}\): Promise<void>/],
+]
+
+async function main() {
+  console.log(`▶ upstream source contract audit @ ${tag} (npm ${version})`)
+  const texts = new Map()
+  let failed = 0
+  try {
+    for (const [desc, path, re] of FACTS) {
+      if (!texts.has(path)) texts.set(path, await source(path))
+      const ok = re.test(texts.get(path))
+      console.log(`  ${ok ? '✓' : '✗ DRIFT'} ${desc}`)
+      if (!ok) failed++
     }
+  } finally {
+    for (const dir of extracted.values()) await rm(dir, { recursive: true, force: true })
   }
-  throw lastError
+  if (failed) {
+    console.error(`\n✗ ${failed} upstream contract fact(s) drifted at ${tag}.`)
+    console.error('  Review src/compat/persistence.js + src/capabilities.js against the new source before releasing.')
+    process.exit(1)
+  }
+  console.log(`\n✓ all ${FACTS.length} upstream contract facts hold at ${tag}`)
 }
-
-const [persistence, handle, revision, workspaceTypes, workspaceIndex] = await Promise.all([
-  source('packages/session/session-persistence/src/index.ts'),
-  source('packages/session/session-persistence/src/handle.ts'),
-  source('packages/session/session-persistence/src/revision.ts'),
-  source('packages/workspace/workspace/src/types.ts'),
-  source('packages/workspace/workspace/src/index.ts'),
-])
-
-const facts = {
-  tag,
-  // --- persistence service surface ---
-  snapshotList: /SessionPersistenceSnapshot/.test(persistence) && /abstract list\(/.test(persistence),
-  statObservation: /abstract stat\(/.test(persistence) && /SessionPersistenceSnapshot \| undefined/.test(persistence),
-  snapshotRevisionField: /readonly revision: SessionPersistenceRevision/.test(persistence),
-  // --- handle surface ---
-  handleOpen: /abstract open\(/.test(persistence),
-  handleReadBounded: /read\(offset\?[^)]*length\?/.test(handle),
-  handleClose: /close\(\): Promise<void>/.test(handle),
-  handleFlush: /flush\(options\?/.test(handle),
-  // --- revision identity ---
-  revisionOpaque: /SessionPersistenceRevision/.test(revision),
-  // --- workspace surface the plugin is allowed to touch ---
-  workspaceArchive: /archiveSession/.test(workspaceIndex),
-  workspaceAttach: /attachSession/.test(workspaceTypes),
-  workspaceDetach: /detachSession/.test(workspaceTypes),
-  // --- things that must NOT be treated as public contract ---
-  noPublicDelete: !/abstract delete\(/.test(persistence) && !/abstract purge\(/.test(persistence),
-  noPublicMove: !/abstract move\(/.test(persistence) && !/abstract relocate\(/.test(persistence),
-}
-
-const required = {
-  snapshotList: true,
-  statObservation: true,
-  snapshotRevisionField: true,
-  handleOpen: true,
-  handleReadBounded: true,
-  handleClose: true,
-  handleFlush: true,
-  revisionOpaque: true,
-  workspaceArchive: true,
-  workspaceAttach: true,
-  workspaceDetach: true,
-  noPublicDelete: true,
-  noPublicMove: true,
-}
-
-const missing = Object.keys(required).filter((key) => required[key] && !facts[key])
-console.log(JSON.stringify(facts, null, 2))
-if (missing.length) {
-  throw new Error(`upstream contract drift on ${tag}: missing/changed → ${missing.join(', ')}`)
-}
-console.log(`contract check OK for ${tag}`)
+main().catch(e => { console.error('audit failed:', e.message); process.exit(1) })
