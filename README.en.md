@@ -234,7 +234,7 @@ Because newly created sessions always write header and lifecycle metadata frames
 
 ## Compatibility
 
-Supports **DSH `0.2.0` and later** (tested through `0.3.0-rc.1`), with client bundles compatible with both React 18 and React 19 runtimes, on both DSH Desktop and `dsh web` across macOS, Windows, and Linux.
+Supports **DSH `0.2.0` and later** (tested through `0.3.0-rc.2`), with client bundles compatible with both React 18 and React 19 runtimes, on both DSH Desktop and `dsh web` across macOS, Windows, and Linux.
 
 | Runtime | Support Level | Notes |
 |---|---|---|

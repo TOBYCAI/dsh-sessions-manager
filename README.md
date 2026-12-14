@@ -234,7 +234,7 @@ DSH 为每个会话日志加了单写者锁：只要会话在界面中被打开�
 
 ## 兼容性
 
-支持 **DSH `0.2.0` 及以上版本**（已实测覆盖至 `0.3.0-rc.1`），客户端同时兼容 React 18 与 React 19 运行时，兼容 DSH Desktop 与 `dsh web`，支持 macOS、Windows 与 Linux。
+支持 **DSH `0.2.0` 及以上版本**（已实测覆盖至 `0.3.0-rc.2`），客户端同时兼容 React 18 与 React 19 运行时，兼容 DSH Desktop 与 `dsh web`，支持 macOS、Windows 与 Linux。
 
 | Runtime 版本 | 适配状态 | 说明 |
 |---|---|---|
