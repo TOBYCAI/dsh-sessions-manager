@@ -1729,7 +1729,7 @@ function SessionPanel({ workspacesSvc }) {
         // 会话被 DSH 占用（活跃会话 / 未关闭的会话）：服务端已登记排队，等它
         // 释放（session/disposed）或下次启动时自动完成。不要谎报"已移动"。
         if (r && r.queued) {
-          showToast(r.notes && r.notes.length ? r.notes.join(' ') : '该会话正在被查看，已排队待移动。', 'err')
+          showToast(r.notes && r.notes.length ? r.notes.join(' ') : '该会话仍被 DSH 占用，已排队待移动。', 'err')
           setRetry(null)
           refresh()
           return
@@ -1794,7 +1794,7 @@ function SessionPanel({ workspacesSvc }) {
         const queued = (r && Array.isArray(r.queued)) ? r.queued : []
         if (queued.length) {
           // 活跃/被占用的会话：服务端已排队，用户切走该会话后由心跳触发自动完成。
-          showToast(`${queued.length} 个会话正在被查看，已排队；切到别的会话后会自动完成。`, 'err')
+          showToast(`${queued.length} 个会话仍被 DSH 占用，已排队；释放后会自动完成。`, 'err')
         }
         if (failed.length) {
           // 短 ID 列表 + 首个失败原因：长 UUID 全列出来不可读，原因只给第一条
@@ -2114,7 +2114,7 @@ function SessionPanel({ workspacesSvc }) {
               <div className="mv-sheet-head">
                 <h3 className="mv-sheet-title">待移动队列 · {pendingQueue.length}</h3>
               </div>
-              <div className="dtl-note">这些会话正在被查看。切到别的会话（或关掉它）后占用即释放，插件会自动完成移动，通常几秒内。</div>
+              <div className="dtl-note">这些会话仍被 DSH 占用。切走或关掉它们、或重启 DSH 释放写句柄后，插件会自动完成移动。</div>
               {pendingQueue.map((q) => (
                 <div key={String(q.sessionId)} className="dsm-kid-row">
                   <span className="dsm-kid-name" title={`${q.sessionId} → ${q.targetPath || ''}`}>{shortId(q.sessionId)}… → {pathTail(q.targetPath) || '目标工作区'}</span>
@@ -3419,7 +3419,7 @@ function installSidebarSessionMenuAug(ctx) {
               // 原工作区」就是这个。必须按服务端结果如实说明。
               const label = w.title || pathName(w.path) || '目标工作区'
               if (r && r.queued) {
-                toast(r.notes && r.notes.length ? r.notes.join(' ') : '该会话正在被查看，已排队待移动；切到别的会话后会自动完成。')
+                toast(r.notes && r.notes.length ? r.notes.join(' ') : '该会话仍被 DSH 占用，已排队待移动；释放后会自动完成。')
                 return
               }
               toast(r && r.already ? `已在「${label}」` : `已移到「${label}」`)
@@ -3640,7 +3640,7 @@ function installSidebarSessionMenuAug(ctx) {
                 // 会话被 DSH 打开时服务端只登记排队：磁盘与工作区分组都没动，
                 // 绝不能报「已移动」（issue #18 的教训位）。
                 if (r && r.queued) {
-                  toast(r.notes && r.notes.length ? r.notes.join(' ') : '该会话正在被查看，已排队待移动；切到别的会话后会自动完成。')
+                  toast(r.notes && r.notes.length ? r.notes.join(' ') : '该会话仍被 DSH 占用，已排队待移动；释放后会自动完成。')
                   return
                 }
                 toast(r && r.already ? `已在「${name}」` : `已移到「${name}」`)
@@ -4964,7 +4964,7 @@ function installSidebarWorkspaceDrag() {
       //（用户 2026-09-10 报的「说移动成功但还在原工作区」就是这个）。排队时只如实说明。
       if (result && result.queued) {
         await dsmLoadTrashIds()
-        toast(result.notes && result.notes.length ? result.notes.join(' ') : '该会话正在被查看，已排队待移动；切到别的会话后会自动完成。')
+        toast(result.notes && result.notes.length ? result.notes.join(' ') : '该会话仍被 DSH 占用，已排队待移动；释放后会自动完成。')
         return
       }
       sessions.set(item.sessionId, { ...item, workspacePath: result.workspacePath || target.path, workspaceTitle: result.workspaceTitle || target.title })

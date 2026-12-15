@@ -97,7 +97,8 @@
 ### 阶段 0：3.9.9 过渡版（影子读）— 已落地
 
 - ✅ 影子读：同一批会话上用 `sessionQuery.readTitleSnapshots()` 与快链对照，差异按 JSONL 追加到 `<STATE_DIR>/shadow-read.jsonl`，只落本地不上报。
-- 开关默认关闭，`DSH_SESSIONS_MANAGER_SHADOW_READ=1` 才启用；限流为 10 分钟一轮、每轮 ≤ 8 条，抽样优先挑「快链没给出标题」的会话。
+- 开关默认关闭，`DSH_SESSIONS_MANAGER_SHADOW_READ=1` 才启用；10 分钟一轮、每轮 ≤ 3 条，**串行逐条**解码并在条间让出事件循环（并发投影会把 CPU 连成一片），抽样优先挑「快链没给出标题」的会话。
+- 日志 4MB 自动轮转成 `.1`，按 `0600` 落盘；单条读超时 5s，单条失败只计数不废整轮。
 - 只读查看入口：`GET /archived-sessions/shadow-read`。
 - 存储迁移器**未做**（推迟到主线 B 的 zod 决策之后），本阶段不切任何默认行为。
 

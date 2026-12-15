@@ -14,7 +14,7 @@
 // 默认关闭，`DSH_SESSIONS_MANAGER_SHADOW_READ=1` 才启用——它是诊断工具，
 // 不该给普通用户增加任何开销。
 
-import { appendFile } from 'node:fs/promises'
+import { appendFile, rename, stat } from 'node:fs/promises'
 
 /** 对照结论。命名刻意区分「谁的独有」，避免 after-only 这类含糊说法。 */
 export const VERDICT = Object.freeze({
@@ -32,7 +32,19 @@ export const VERDICT = Object.freeze({
 
 export const DEFAULT_MAX_TITLE = 80
 export const DEFAULT_INTERVAL_MS = 10 * 60 * 1000
-export const DEFAULT_MAX_PER_ROUND = 8
+/**
+ * 单轮最多校验几条。
+ *
+ * 每条都要**整本解码**（issue #8：87 本 / 249MB 的库全量投影 ≈ 90s CPU，
+ * 即平均 1s/本）。原来取 8 是并发一次性投影，最坏能把事件循环按住 8 秒。
+ * 现在是串行逐条 + 条间让出，3 条足以在一天内积累足够样本，又不至于让人
+ * 察觉到卡顿。
+ */
+export const DEFAULT_MAX_PER_ROUND = 3
+/** 单条权威读的超时。zstd 解码是同步 CPU，signal 只在 I/O 边界生效，聊胜于无。 */
+export const DEFAULT_READ_TIMEOUT_MS = 5000
+/** 影子日志的轮转阈值；超过就改名成 `.1` 重开，避免长期开启后无限增长。 */
+export const DEFAULT_MAX_LOG_BYTES = 4 * 1024 * 1024
 /** 每类结论最多保留的样本数，防止报告无限膨胀。 */
 export const MAX_SAMPLES_PER_VERDICT = 5
 
@@ -144,9 +156,15 @@ export function createShadowProbe(options = {}) {
   const intervalMs = Number.isFinite(options.intervalMs) ? options.intervalMs : DEFAULT_INTERVAL_MS
   const maxPerRound = Number.isFinite(options.maxPerRound) ? options.maxPerRound : DEFAULT_MAX_PER_ROUND
   const maxTitle = Number.isFinite(options.maxTitle) ? options.maxTitle : DEFAULT_MAX_TITLE
+  const readTimeoutMs = Number.isFinite(options.readTimeoutMs) ? options.readTimeoutMs : DEFAULT_READ_TIMEOUT_MS
+  const maxLogBytes = Number.isFinite(options.maxLogBytes) ? options.maxLogBytes : DEFAULT_MAX_LOG_BYTES
   const writeLine = typeof options.writeLine === 'function'
     ? options.writeLine
-    : async (line) => { if (logPath) await appendFile(logPath, line + '\n', 'utf8') }
+    : async (line) => {
+        if (!logPath) return
+        // mode 只在新文件时生效；标题可能含用户内容，按 0600 落盘。
+        await appendFile(logPath, line + '\n', { encoding: 'utf8', mode: 0o600 })
+      }
 
   let lastRunAt = 0
   let running = false
@@ -160,6 +178,43 @@ export function createShadowProbe(options = {}) {
     records.push(record)
     if (records.length > 2000) records.shift()
     if (record.verdict in totals) totals[record.verdict] += 1
+  }
+
+  /** 日志超过阈值就改名成 `.1` 重开；失败（不存在/无权限）忽略。 */
+  async function rotateLog() {
+    if (!logPath) return
+    try {
+      const info = await stat(logPath)
+      if (info.size <= maxLogBytes) return
+      await rename(logPath, `${logPath}.1`)
+    } catch (e) { /* 首次运行时文件还不存在 */ }
+  }
+
+  /**
+   * 读一条会话的权威标题。
+   *
+   * 刻意**一次只传一个 id**：`readTitleSnapshots` 会对每个 id 整本解码，
+   * 传一批就是并发解开一批，CPU 会被连成一片。单条还能给 signal 超时。
+   *
+   * @returns {Promise<{status:'ok', title:string|null}|{status:'skip'}>} skip = 官方没给出这条
+   */
+  async function readOne(service, sessionId) {
+    const controller = typeof AbortController === 'function' ? new AbortController() : null
+    const timer = controller ? setTimeout(() => controller.abort(), readTimeoutMs) : null
+    if (timer && typeof timer.unref === 'function') timer.unref()
+    try {
+      const results = await service.readTitleSnapshots([sessionId], controller ? controller.signal : undefined)
+      for (const result of Array.isArray(results) ? results : []) {
+        if (!result || result.status !== 'fulfilled') continue
+        const value = result.value || {}
+        const session = value.session || {}
+        if (session.id == null || String(session.id) !== sessionId) continue
+        return { status: 'ok', title: value.title === undefined ? null : value.title }
+      }
+      return { status: 'skip' }
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
   }
 
   /**
@@ -176,48 +231,51 @@ export function createShadowProbe(options = {}) {
     const at = now()
     if (lastRunAt && at - lastRunAt < intervalMs) return { skipped: 'throttled' }
     const picked = pickSamples(items, maxPerRound)
-    if (picked.length === 0) return { skipped: 'empty' }
+    if (picked.length === 0) {
+      // 空表也要记时间：否则每个请求都会重新扫一遍全表挑样本。
+      lastRunAt = at
+      return { skipped: 'empty' }
+    }
     running = true
     lastRunAt = at
     rounds += 1
+    let checked = 0
+    let failed = 0
     try {
-      const ids = picked.map((it) => it.sessionId)
-      let results = []
-      try {
-        results = await service.readTitleSnapshots(ids)
-      } catch (e) {
-        // 整体取消/服务异常：本轮作废，但不把失败记成「标题为空」，否则统计会失真。
-        errors += 1
-        return { skipped: 'error' }
-      }
-      const byId = new Map()
-      for (const result of Array.isArray(results) ? results : []) {
-        if (!result || result.status !== 'fulfilled') continue
-        const value = result.value || {}
-        const session = value.session || {}
-        const id = session.id != null ? String(session.id) : null
-        if (id) byId.set(id, value.title === undefined ? null : value.title)
-      }
+      await rotateLog()
       for (const item of picked) {
-        // 权威没返回这一条（rejected / 缺条）：跳过，不参与统计，避免把
-        // 「读失败」误判成「没有标题」。
-        if (!byId.has(item.sessionId)) continue
-        const slow = byId.get(item.sessionId)
-        const verdict = classify(item.title, slow, maxTitle)
-        const record = {
-          at: new Date(at).toISOString(),
-          sessionId: item.sessionId,
-          fast: normalizeTitle(item.title, maxTitle),
-          slow: normalizeTitle(slow, maxTitle),
-          verdict,
+        let outcome = null
+        try {
+          outcome = await readOne(service, item.sessionId)
+        } catch (e) {
+          // 单条失败只计数：整轮不因一条读不动而作废。
+          failed += 1
         }
-        remember(record)
-        try { await writeLine(JSON.stringify(record)) } catch (e) { /* 落盘失败不影响统计 */ }
+        if (outcome && outcome.status === 'ok') {
+          const verdict = classify(item.title, outcome.title, maxTitle)
+          const record = {
+            at: new Date(at).toISOString(),
+            sessionId: item.sessionId,
+            fast: normalizeTitle(item.title, maxTitle),
+            slow: normalizeTitle(outcome.title, maxTitle),
+            verdict,
+          }
+          remember(record)
+          checked += 1
+          try { await writeLine(JSON.stringify(record)) } catch (e) { /* 落盘失败不影响统计 */ }
+        }
+        // 条间让出事件循环：zstd 解码是同步 CPU，不让出就会把多条连成一片。
+        await new Promise((resolve) => setImmediate(resolve))
       }
-      return { checked: picked.length }
     } finally {
       running = false
     }
+    if (failed > 0) {
+      errors += failed
+      // 全失败才算本轮作废；部分失败时已成功比对的记录仍然有效。
+      if (checked === 0) return { skipped: 'error' }
+    }
+    return { checked }
   }
 
   /** 当前累计报告（供诊断路由读取）。 */

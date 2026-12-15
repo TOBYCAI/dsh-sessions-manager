@@ -295,8 +295,8 @@ test('a session held by another writer is queued instead of failing, and can be 
     assert.equal(status, 200, `expected soft-success, got ${status}: ${JSON.stringify(body)}`)
     assert.equal(body.queued, true)
     assert.equal(body.moved, false)
-    // 断言语义而非逐字文案：排队提示必须说明「已排队」并给出可操作的自救路径（切走该会话）。
-    assert.ok(body.notes.some((n) => /已排队/.test(n) && /切(到|换)/.test(n)), `expected queue note, got ${JSON.stringify(body.notes)}`)
+    // 断言语义而非逐字文案：排队提示必须说明「已排队」并给出可操作的释放路径（切走/重启）。
+    assert.ok(body.notes.some((n) => /已排队/.test(n) && /切(走|到|换)/.test(n)), `expected queue note, got ${JSON.stringify(body.notes)}`)
 
     const listed = await call('/archived-sessions/pending-moves', {})
     assert.equal(listed.status, 200)

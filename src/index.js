@@ -28,7 +28,7 @@ import { createActiveSessionTracker, releasedActiveIds } from './active-session.
 import { createPersistenceAdapter } from './compat/persistence.js'
 import { detectCapabilities, requireCapability } from './compat/capabilities.js'
 import { pathOwnsSession } from './path-guard.js'
-import { purgeSessionArtifacts, moveSessionToCwd } from './handle-era-ops.js'
+import { purgeSessionArtifacts, moveSessionToCwd, ensureNoActiveWriter } from './handle-era-ops.js'
 import { classifyLineage, emptyScanCandidate, isEmptyEventTypes, subagentDescendantsOf, EMPTY_DECODE_LIMIT } from './lineage.js'
 import { createCachedHintsReader, detectProjectionReadFace } from './projection-hints.js'
 import { createShadowProbe } from './shadow-read.js'
@@ -1167,11 +1167,21 @@ export function apply(ctx) {
     const activeIds = getActiveSessionIds(ctx, activeTracker)
     const activeId = activeIds.values().next().value != null ? activeIds.values().next().value : null
     if (activeIds.has(String(sid)) || (activeId != null && String(activeId) === String(sid))) {
-      const error = new Error('该会话正在你当前的窗口里打开，暂时无法移动；切到别的会话后再试即可。')
+      const error = new Error('该会话正在你当前的窗口里打开，暂时无法移动；切走或关掉它后再试。')
       error.status = 409
       error.code = 'DSM_SESSION_BUSY'
       throw error
     }
+    // 权威写所有权探测（内核 flock，见 @deepseek-ai/dsh-session-persistence-jsonl
+    // 的 lease.ts）：能 open(id,'write') 就证明没有任何其他句柄持有它。
+    // 心跳只能说明「用户在不在看」，证明不了写句柄——宿主可能在后台 resume 过
+    // 它，或另一个 DSH 实例正开着。搬一个仍被持有的目录会让对方继续往旧 inode
+    // 写、再在旧路径重建空壳（0.1.5 实测过），所以这里以内核结论为准：
+    // 拿不到锁就抛 DSM_SESSION_BUSY 去排队，绝不赌。
+    // 0.2 的 persistence 没有写租约（lease 是 0.3 才由
+    // dsh-session-persistence-jsonl 提供），没有 open 就退回「只看活跃会话」的
+    // 旧判定，不要让探测本身变成新的失败点。
+    if (sp && typeof sp.open === 'function') await ensureNoActiveWriter(sp, sid)
     const r = await persistence.readSession(sid, 0)
     if (!r || !r.meta) throw new Error('无法读取该会话的日志')
     const meta = r.meta
@@ -1418,7 +1428,7 @@ export function apply(ctx) {
   // API；在占用期硬搬目录会让在写者继续写旧 inode 并在旧路径重建空壳。因此占用时
   // 只登记排队，等宿主释放（session/disposed）或下次插件
   // 启动时（会话尚未被打开）自动完成。
-  const QUEUE_NOTE = '已排队：该会话正在你当前的窗口里打开。切到别的会话（或关掉它）后会自动完成，通常几秒内，最迟约 30 秒。'
+  const QUEUE_NOTE = '已排队：该会话仍被 DSH 占用，强行移动会损坏日志。它释放后会自动完成——切走或关掉它通常能立即释放，否则重启 DSH 时会补跑。'
 
   function isBusyError(e) {
     if (!e) return false
@@ -1482,11 +1492,13 @@ export function apply(ctx) {
     return { ran: true, moved, kept: (await pendingMoves.list()).length }
   }
 
-  // 排队项的补跑时机。0.3 的 `dsh-session` 已无 flock / session.lock（实测全包
-  // 零命中），占用与否由插件按「当前活跃会话」判定；用户切走或关掉会话即释放。
-  // 三个触发点：心跳变化（主路径，见 active-session 路由）、session/disposed 后
-  // 500ms、以及 30s 一次的兜底 tick；启动后的 0/1/3/6/12/30s 六次用于浏览器
-  // 还没连上的窗口期（那时没有活跃会话上报，移动可以直接做）。
+  // 排队项的补跑时机。写所有权仍然是内核 flock：
+  // @deepseek-ai/dsh-session-persistence-jsonl 的 lease.ts 在 write-open 时锁
+  // `session.lock`，持有到 write handle 关闭（进程死亡由内核兜底释放）。它什么
+  // 时候关取决于宿主是否回收该会话，插件无法断言——所以「能不能搬」只由
+  // moveOne 里的 ensureNoActiveWriter 实测定夺，心跳只用来提前提示。
+  // 三个重试触发点：心跳变化（用户切走后立刻试一次）、session/disposed 后 500ms、
+  // 30s 兜底 tick；启动后的 0/1/3/6/12/30s 六次覆盖浏览器还没连上的窗口期。
   const queueEffect = typeof ctx.effect === 'function' ? ctx.effect.bind(ctx) : ((fn) => { fn() })
   if (typeof ctx.on === 'function') {
     queueEffect(() => ctx.on('session/disposed', (session) => {
@@ -3016,7 +3028,7 @@ export function apply(ctx) {
           json(res, {
             moved,
             failed,
-            ...(queued.length > 0 ? { queued, notes: [`${queued.length} 个会话正在被查看，已排队；切到别的会话后会自动完成，最长约 30 秒。`] } : {}),
+            ...(queued.length > 0 ? { queued, notes: [`${queued.length} 个会话仍被 DSH 占用，已排队；释放后会自动完成（切走或重启 DSH）。`] } : {}),
           })
         } catch (e) {
           json(res, { ok: false, code: e && e.code, error: String((e && e.message) || e) }, errorStatus(e))

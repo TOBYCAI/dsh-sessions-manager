@@ -115,8 +115,8 @@ async function removeSourceDir(sessionDir) {
 // 在 DSH 里点开过的会话都处于被占用状态。runtime 未提供任何能远程释放该所有权
 // 的公共 API（无 unloadSession / closeSession / evict），因此插件不能替用户解锁，
 // 只能如实说明可操作的自救路径，并靠「重试」让用户切走会话后原地再试一次。
-const BUSY_MOVE_MESSAGE = '该会话正在你当前的窗口里打开，无法边看边移动。切到别的会话后再试即可（不需要重启）。'
-const BUSY_PURGE_MESSAGE = '该会话正在你当前的窗口里打开，无法边看边删除。切到别的会话后再试即可（不需要重启）。'
+const BUSY_MOVE_MESSAGE = '该会话仍被 DSH 占用写句柄，暂时无法移动。切走该会话或重启 DSH 后再试。'
+const BUSY_PURGE_MESSAGE = '该会话仍被 DSH 占用写句柄，暂时无法彻底删除。切走该会话或重启 DSH 后再试。'
 
 function conflictError(message) {
   const error = new Error(message)

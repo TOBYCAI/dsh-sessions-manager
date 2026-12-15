@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { mkdtemp, readdir } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
   DEFAULT_MAX_TITLE,
   VERDICT,
@@ -189,5 +192,60 @@ test('probe: 单轮取样量受 maxPerRound 限制', async () => {
     }),
   })
   await probe.observe(items([['a', 'x'], ['b', 'x'], ['c', 'x'], ['d', 'x']]))
-  assert.deepEqual(seen, [2])
+  // 串行逐条：maxPerRound=2 表示挑 2 条，但每次只传 1 个 id。
+  assert.deepEqual(seen, [1, 1])
+})
+test('probe: 串行逐条读，绝不把多条塞进一次投影', async () => {
+  const seen = []
+  const probe = createShadowProbe({
+    enabled: true,
+    now: () => NOW,
+    maxPerRound: 3,
+    writeLine: async () => {},
+    query: () => ({
+      readTitleSnapshots: async (ids) => {
+        seen.push(ids)
+        return ids.map((id) => fulfilled(id, 'x'))
+      },
+    }),
+  })
+  await probe.observe(items([['a', 'x'], ['b', 'x'], ['c', 'x']]))
+  assert.deepEqual(seen, [['a'], ['b'], ['c']], '每次只能传一个 id，否则整本解码会并发叠加')
+})
+
+test('probe: 单条失败只计数，不拖累整轮', async () => {
+  const lines = []
+  let calls = 0
+  const probe = createShadowProbe({
+    enabled: true,
+    now: () => NOW,
+    writeLine: async (line) => { lines.push(line) },
+    query: () => ({
+      readTitleSnapshots: async (ids) => {
+        calls += 1
+        if (calls === 1) throw new Error('boom')
+        return ids.map((id) => fulfilled(id, 'x'))
+      },
+    }),
+  })
+  const out = await probe.observe(items([['a', 'x'], ['b', 'x']]))
+  assert.equal(out.checked, 1)
+  assert.equal(probe.report().errors, 1)
+  assert.equal(lines.length, 1)
+})
+
+test('probe: 日志超过阈值后轮转成 .1', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsm-shadow-'))
+  const probe = createShadowProbe({
+    enabled: true,
+    now: () => NOW,
+    intervalMs: 0,
+    logPath: join(dir, 'shadow-read.jsonl'),
+    maxLogBytes: 80,
+    query: () => ({ readTitleSnapshots: async (ids) => ids.map((id) => fulfilled(id, '权威标题')) }),
+  })
+  await probe.observe(items([['a', '标题甲']]))
+  await probe.observe(items([['b', '标题乙']]))
+  const files = await readdir(dir)
+  assert.ok(files.includes('shadow-read.jsonl.1'), `期望发生轮转，实际 ${JSON.stringify(files)}`)
 })
