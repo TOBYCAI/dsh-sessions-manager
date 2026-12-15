@@ -31,6 +31,7 @@ import { pathOwnsSession } from './path-guard.js'
 import { purgeSessionArtifacts, moveSessionToCwd } from './handle-era-ops.js'
 import { classifyLineage, emptyScanCandidate, isEmptyEventTypes, subagentDescendantsOf, EMPTY_DECODE_LIMIT } from './lineage.js'
 import { createCachedHintsReader, detectProjectionReadFace } from './projection-hints.js'
+import { createShadowProbe } from './shadow-read.js'
 
 // 构建指纹：build.mjs 以 define 在编译期注入；直接以源码运行（测试）时为 'dev'。
 // 用途：capabilities 带出 buildStamp，一眼判断「运行中的 host 是不是这份构建」——
@@ -278,6 +279,18 @@ export function apply(ctx) {
   function isLiveSession(liveStore, id) {
     try { return !!(liveStore && typeof liveStore.get === 'function' && liveStore.get(id)) } catch (e) { return false }
   }
+
+  // —— 影子读探针（3.9.9 诊断基座，默认关闭）———————————————————————————
+  // 把官方权威标题（sessionQuery.readTitleSnapshots，整本解码、慢）与本插件的
+  // 快链结果抽样对照，差异落盘。用途只有一个：在 4.0 讨论「读路径要不要收敛
+  // 到官方」之前，先拿到等价性证据。开启方式：DSH_SESSIONS_MANAGER_SHADOW_READ=1。
+  // 关着的时候 observe() 立刻返回，零开销。
+  const shadowProbe = createShadowProbe({
+    query: () => { try { return ctx.get('sessionQuery') } catch (e) { return undefined } },
+    logPath: join(STATE_DIR, 'shadow-read.jsonl'),
+    enabled: process.env.DSH_SESSIONS_MANAGER_SHADOW_READ === '1',
+    maxTitle: MAX_TITLE,
+  })
 
   async function archivedState() {
     const d = dom()
@@ -1744,6 +1757,9 @@ export function apply(ctx) {
     }
     if (headersOk) await gcStars(ids)
     if (headersOk) await gcTags(ids)
+    // 影子读：抽样校验标题快链。fire-and-forget——开关关闭时同步返回，
+    // 开启时也在后台跑，绝不拖慢本次响应。
+    shadowProbe.observe(items).catch(() => {})
     return { items, usage }
   }
 
@@ -2544,6 +2560,20 @@ export function apply(ctx) {
           // createdAt 缺失回退键（logic.branchTimeKey）。collectUsage 本就在
           // allSessionItemsDetailed 内无条件执行，成本≈纯 payload 增加。
           json(res, { items: await allSessionItems({ usage: true }), warmPending: warmPendingNow() })
+        } catch (e) {
+          json(res, { error: String((e && e.message) || e) }, 500)
+        }
+      },
+    }))
+
+    // 影子读诊断报告（3.9.9）：只读汇总，用来判断快链与官方权威标题的差异面。
+    // 未开启时返回 enabled:false，不做任何解码。
+    disposers.push(ctx.webServer.register({
+      kind: 'exact',
+      path: '/archived-sessions/shadow-read',
+      handler: async (req, res) => {
+        try {
+          json(res, shadowProbe.report())
         } catch (e) {
           json(res, { error: String((e && e.message) || e) }, 500)
         }
