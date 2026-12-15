@@ -22,7 +22,7 @@ import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 
-import { createActiveSessionTracker, DEFAULT_ACTIVE_TTL_MS, MAX_ACTIVE_REPORTS } from '../src/active-session.js'
+import { createActiveSessionTracker, releasedActiveIds, DEFAULT_ACTIVE_TTL_MS, MAX_ACTIVE_REPORTS } from '../src/active-session.js'
 import { pickInactiveCandidates } from '../src/auto-archive.js'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -237,5 +237,26 @@ test('client probes its own active session and reports it', () => {
   assert.ok(
     /reportActiveSession\(false\)/.test(CLIENT),
     '必须有周期性心跳（force=false），否则 host 侧 TTL 到期后保护失效',
+  )
+})
+
+test('releasedActiveIds: 只返回「刚刚不再被查看」的会话', () => {
+  assert.deepEqual(releasedActiveIds(new Set(['a', 'b']), new Set(['b'])), ['a'])
+  assert.deepEqual(releasedActiveIds(new Set(['a']), new Set()), ['a'])
+  assert.deepEqual(releasedActiveIds(new Set(), new Set(['a'])), [])
+  assert.deepEqual(releasedActiveIds(new Set(['a']), new Set(['a'])), [])
+  // 接受数组形态，避免调用方每次手工 Set
+  assert.deepEqual(releasedActiveIds(['a', 'b'], ['c']), ['a', 'b'])
+})
+
+test('心跳清空活跃会话时，host 必须立刻补跑移动队列', () => {
+  const HOST = readFileSync(new URL('../src/index.js', import.meta.url), 'utf8')
+  assert.ok(
+    HOST.includes("runPendingMoves('active-released')"),
+    '心跳把会话移出活跃集合后必须触发 runPendingMoves，否则排队移动要等兜底 tick',
+  )
+  assert.ok(
+    HOST.includes('releasedActiveIds(before, after)'),
+    '触发条件应基于前后快照差集，而不是盲目每跳一次就扫队列',
   )
 })

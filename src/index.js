@@ -24,7 +24,7 @@ import { createAutoArchiveStore, pickInactiveCandidates } from './auto-archive.j
 import { createSessionMetaCache, fingerprintOf, persistFingerprintOf } from './session-meta-cache.js'
 import { createTitleIndexStore } from './title-persist-index.js'
 import { createEmptyScanStore } from './empty-scan-index.js'
-import { createActiveSessionTracker } from './active-session.js'
+import { createActiveSessionTracker, releasedActiveIds } from './active-session.js'
 import { createPersistenceAdapter } from './compat/persistence.js'
 import { detectCapabilities, requireCapability } from './compat/capabilities.js'
 import { pathOwnsSession } from './path-guard.js'
@@ -1167,7 +1167,7 @@ export function apply(ctx) {
     const activeIds = getActiveSessionIds(ctx, activeTracker)
     const activeId = activeIds.values().next().value != null ? activeIds.values().next().value : null
     if (activeIds.has(String(sid)) || (activeId != null && String(activeId) === String(sid))) {
-      const error = new Error('会话正被 DSH 打开，暂时无法移动；请重启 DSH 后再试。')
+      const error = new Error('该会话正在你当前的窗口里打开，暂时无法移动；切到别的会话后再试即可。')
       error.status = 409
       error.code = 'DSM_SESSION_BUSY'
       throw error
@@ -1418,13 +1418,13 @@ export function apply(ctx) {
   // API；在占用期硬搬目录会让在写者继续写旧 inode 并在旧路径重建空壳。因此占用时
   // 只登记排队，等宿主释放（session/disposed）或下次插件
   // 启动时（会话尚未被打开）自动完成。
-  const QUEUE_NOTE = '已排队：该会话正被 DSH 打开（写所有权只在 DSH 退出时释放）。重启 DSH 时会自动完成，请先别打开它。'
+  const QUEUE_NOTE = '已排队：该会话正在你当前的窗口里打开。切到别的会话（或关掉它）后会自动完成，通常几秒内，最迟约 30 秒。'
 
   function isBusyError(e) {
     if (!e) return false
     if (e.code === 'DSM_SESSION_BUSY') return true
     const text = String((e && e.message) || e)
-    return /正被 DSH 打开|already owned/i.test(text)
+    return /正被 DSH 打开|正在你当前的窗口里打开|already owned/i.test(text)
   }
 
   // 移动入口：占用 → 排队；其它错误照旧抛出。返回成功结果或排队结果。
@@ -1482,12 +1482,11 @@ export function apply(ctx) {
     return { ran: true, moved, kept: (await pendingMoves.list()).length }
   }
 
-  // 排队项的补跑时机。**关键前提**：0.1.5 的单写者所有权一经 open 就持有到**进程退出**
-  // 为止——官方没有任何「关闭会话 / 释放所有权」的公开入口（`dsh-commands` 只有
-  // compact/feedback/goal；宿主无 unloadSession/closeSession/evict），而浏览器一连上就会
-  // 自动打开/新建会话，一旦被打开就再也搬不动。所以唯一可靠窗口是**宿主刚起来、浏览器
-  // 还没连上**的那一两秒 ⇒ 启动后立刻试，并在前 30s 内密集重试；之后每 120s 兜底；
-  // 会话真被释放（session/disposed）时 500ms 后再试一次。
+  // 排队项的补跑时机。0.3 的 `dsh-session` 已无 flock / session.lock（实测全包
+  // 零命中），占用与否由插件按「当前活跃会话」判定；用户切走或关掉会话即释放。
+  // 三个触发点：心跳变化（主路径，见 active-session 路由）、session/disposed 后
+  // 500ms、以及 30s 一次的兜底 tick；启动后的 0/1/3/6/12/30s 六次用于浏览器
+  // 还没连上的窗口期（那时没有活跃会话上报，移动可以直接做）。
   const queueEffect = typeof ctx.effect === 'function' ? ctx.effect.bind(ctx) : ((fn) => { fn() })
   if (typeof ctx.on === 'function') {
     queueEffect(() => ctx.on('session/disposed', (session) => {
@@ -1511,9 +1510,11 @@ export function apply(ctx) {
       return t
     })
     // 轻量周期重试：只在队列非空时干活（队列空 = 一次本地 JSON 读取）。
+    // 兜底周期：心跳触发是主路径（见 active-session 路由），这里只处理
+    // 心跳丢失（客户端崩溃 / 页面直接关闭）后的残留。队列空时仅一次本地读取。
     const tickTimer = setInterval(() => {
       pendingMoves.list().then((items) => { if (items.length > 0) return runPendingMoves('tick') }).catch(() => {})
-    }, 120000)
+    }, 30000)
     if (tickTimer && typeof tickTimer.unref === 'function') tickTimer.unref()
     return () => { for (const t of timers) clearTimeout(t); clearInterval(tickTimer) }
   })
@@ -2276,7 +2277,16 @@ export function apply(ctx) {
         const body = await readJsonBody(req)
         const clientId = body && typeof body.clientId === 'string' ? body.clientId : 'default'
         const sid = body && typeof body.sessionId === 'string' && body.sessionId ? body.sessionId : null
+        const before = activeTracker.activeIds()
         const accepted = activeTracker.report(clientId, sid)
+        const after = activeTracker.activeIds()
+        // 用户切走/关掉会话的这一刻，占用就已经结束了。排队中的移动不必再等
+        // 周期性 tick（原 120s），立刻试一次——队列为空时这里只读一次本地 JSON。
+        if (releasedActiveIds(before, after).length > 0) {
+          pendingMoves.list().then((items) => {
+            if (items.length > 0) return runPendingMoves('active-released')
+          }).catch(() => {})
+        }
         json(res, {
           ok: accepted,
           activeSessionIds: [...activeTracker.activeIds()],
@@ -3006,7 +3016,7 @@ export function apply(ctx) {
           json(res, {
             moved,
             failed,
-            ...(queued.length > 0 ? { queued, notes: [`${queued.length} 个会话已排队（正被 DSH 打开），重启 DSH 后会自动完成；重启后请先别打开它们。`] } : {}),
+            ...(queued.length > 0 ? { queued, notes: [`${queued.length} 个会话正在被查看，已排队；切到别的会话后会自动完成，最长约 30 秒。`] } : {}),
           })
         } catch (e) {
           json(res, { ok: false, code: e && e.code, error: String((e && e.message) || e) }, errorStatus(e))

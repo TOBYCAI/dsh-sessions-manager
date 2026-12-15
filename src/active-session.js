@@ -32,6 +32,23 @@ function isUsableSessionId(value) {
     && value !== '..'
 }
 
+/**
+ * 两次活跃快照之间「刚刚不再被任何客户端查看」的会话 id。
+ *
+ * 用途：排队中的移动只需要等「用户不再看这个会话」，不是等进程退出。
+ * 心跳一变化就应立刻重试队列，而不是等周期性 tick。
+ *
+ * @param {Iterable<string>} before
+ * @param {Iterable<string>} after
+ * @returns {string[]}
+ */
+export function releasedActiveIds(before, after) {
+  const next = after instanceof Set ? after : new Set(after)
+  const out = []
+  for (const id of before) if (!next.has(id)) out.push(id)
+  return out
+}
+
 export function createActiveSessionTracker(options = {}) {
   const ttl = Number.isFinite(options.ttlMs) ? Number(options.ttlMs) : DEFAULT_ACTIVE_TTL_MS
   const now = typeof options.now === 'function' ? options.now : () => Date.now()
