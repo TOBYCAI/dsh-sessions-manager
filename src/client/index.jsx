@@ -592,6 +592,8 @@ function SessionPanel({ workspacesSvc }) {
   const [trashSettings, setTrashSettings] = useState({ retentionDays: 0 })
   const [trashCheck, setTrashCheck] = useState(null)
   const [purgeTarget, setPurgeTarget] = useState(null)
+  // issue #34：日志已不在盘上的幽灵条目，只能清理记录
+  const [forgetTarget, setForgetTarget] = useState(null)
   const [details, setDetails] = useState({})
   const detailsAt = useRef({})
   const [openDetails, setOpenDetails] = useState(null)
@@ -1617,17 +1619,23 @@ function SessionPanel({ workspacesSvc }) {
       .catch((e) => { setTrashBusy(null); setError(String((e && e.message) || e)) })
   }
 
-  const verifyTrash = () => {
+  const verifyTrash = (silent) => {
     setTrashBusy('__verify')
     postJSON('/archived-sessions/trash/verify', {})
       .then((r) => {
         setTrashBusy(null); setTrashCheck(r)
+        if (silent) return
         if (r.missing) showToast(`发现 ${r.missing} 条日志缺失`)
         else if (r.unverified) showToast(`${r.unverified} 条日志位置由当前 Runtime 管理，无法直接核验`)
         else showToast('回收站校验通过')
       })
-      .catch((e) => { setTrashBusy(null); setError(String((e && e.message) || e)) })
+      .catch((e) => { setTrashBusy(null); if (!silent) setError(String((e && e.message) || e)) })
   }
+
+  // 进回收站自动静默核验一次，否则「仅移除记录」入口要用户先手点校验才出现
+  useEffect(() => {
+    if (filter === 'trash' && !trashCheck && trash.length > 0) verifyTrash(true)
+  }, [filter, trash.length])
 
   // 存储占用分析：只读聚合（按工作区排行 + 最大的会话）。按需调用，不在面板加载时预取。
   const loadStorage = () => {
@@ -1686,12 +1694,44 @@ function SessionPanel({ workspacesSvc }) {
       })
       .catch((e) => { setTrashBusy(null); setError(String((e && e.message) || e)) })
   }
+  // 只移除记录：服务端会再确认一次「日志确实不存在」，还在盘上就拒绝
+  const forgetTrash = (sid) => {
+    if (trashBusy) return
+    setTrashBusy(sid)
+    postJSON('/archived-sessions/trash/forget', { sessionIds: [sid] })
+      .then((r) => {
+        setTrashBusy(null)
+        const row = (r.results || [])[0]
+        if (!row || !row.ok) {
+          setForgetTarget(null)
+          setError((row && row.error) || '移除记录失败')
+          setTrashCheck(null)
+          return
+        }
+        setForgetTarget(null)
+        setTrashCheck(null)
+        showToast('已移除记录（未删除任何文件）')
+        dsmMarkPurged([sid]); dsmLoadTrashIds(); loadTrash()
+      })
+      .catch((e) => { setTrashBusy(null); setForgetTarget(null); setError(String((e && e.message) || e)) })
+  }
   const purgeTrash = (sid) => {
     if (trashBusy) return
     setTrashBusy(sid)
     postJSON('/archived-sessions/trash/purge', { sessionId: sid })
       .then(() => { setTrashBusy(null); showToast('已彻底删除'); dsmMarkPurged([sid]); dsmLoadTrashIds(); loadTrash() })
-      .catch((e) => { setTrashBusy(null); setError(String((e && e.message) || e)) })
+      .catch((e) => {
+        setTrashBusy(null)
+        const msg = String((e && e.message) || e)
+        // issue #34：日志已经不在磁盘上时，彻底删除必然失败。把出口指出来，
+        // 否则用户会一直卡在这条既删不掉也恢复不了的记录上。
+        if ((e && e.code === 'DSM_SESSION_LOG_MISSING') || /物理日志位置/.test(msg)) {
+          setTrashCheck(null)
+          setError(`${msg}。这条记录可在校验后用「仅移除记录」清理，不会删除任何文件。`)
+          return
+        }
+        setError(msg)
+      })
   }
   const purgeAllTrash = () => {
     if (trashBusy || !trash.length) return
@@ -2779,16 +2819,27 @@ function SessionPanel({ workspacesSvc }) {
           <div className="dsm-trash-empty">回收站为空。删除的会话会先进入这里，可恢复或彻底删除。</div>
         ) : (
           <div className="dsm-trash-list">
-            {trash.map((t) => (
-              <div key={t.sessionId} className="dsm-trash-row">
-                <span className="dsm-trash-name" title={t.sessionId}>{t.title || t.sessionId}</span>
-                <span className="dsm-trash-date">{fmtDate(t.deletedAt)}</span>
-                <span className="dsm-trash-actions">
-                  <button type="button" className="archv-btn" disabled={trashBusy !== null || !canRestoreTrash.available} title={!canRestoreTrash.available ? canRestoreTrash.reason : '恢复到删除前的位置与归档状态'} onClick={() => restoreTrash(t.sessionId)}>恢复</button>
-                  <button type="button" className="archv-btn archv-del" disabled={trashBusy !== null || !canPurge.available} title={!canPurge.available ? canPurge.reason : undefined} onClick={() => setPurgeTarget(t.sessionId)}>彻底删除</button>
-                </span>
-              </div>
-            ))}
+            {trash.map((t) => {
+              // 只有校验明确说过 missing 的条目才给「仅移除记录」；没校验就不显示，
+              // 免得把「日志其实还在」的条目按幽灵处理。
+              const missing = !!(trashCheck && Array.isArray(trashCheck.results)
+                && trashCheck.results.some((r) => String(r.sessionId) === String(t.sessionId) && r.status === 'missing'))
+              return (
+                <div key={t.sessionId} className="dsm-trash-row">
+                  <span className="dsm-trash-name" title={t.sessionId}>
+                    {t.title || t.sessionId}
+                    {missing && <em className="dsm-trash-missing">日志缺失</em>}
+                  </span>
+                  <span className="dsm-trash-date">{fmtDate(t.deletedAt)}</span>
+                  <span className="dsm-trash-actions">
+                    <button type="button" className="archv-btn" disabled={trashBusy !== null || missing || !canRestoreTrash.available} title={missing ? '日志已不在磁盘上，无法恢复' : (!canRestoreTrash.available ? canRestoreTrash.reason : '恢复到删除前的位置与归档状态')} onClick={() => restoreTrash(t.sessionId)}>恢复</button>
+                    {missing
+                      ? <button type="button" className="archv-btn archv-del" disabled={trashBusy !== null} title="日志已不在磁盘上，只清理这条回收站记录（不删除任何文件）" onClick={() => setForgetTarget(t)}>仅移除记录</button>
+                      : <button type="button" className="archv-btn archv-del" disabled={trashBusy !== null || !canPurge.available} title={!canPurge.available ? canPurge.reason : undefined} onClick={() => setPurgeTarget(t.sessionId)}>彻底删除</button>}
+                  </span>
+                </div>
+              )
+            })}
           </div>
         )}
       </section>}
@@ -2800,6 +2851,18 @@ function SessionPanel({ workspacesSvc }) {
             <div className="dlg-actions">
               <button type="button" className="archv-btn" onClick={() => setPurgeTarget(null)}>取消</button>
               <button type="button" className="archv-btn archv-del" onClick={() => { const target = purgeTarget; setPurgeTarget(null); target === '__all' ? purgeAllTrash() : purgeTrash(target) }}>确认永久删除</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {forgetTarget && (
+        <div className="dlg-backdrop" onClick={() => setForgetTarget(null)}>
+          <div ref={dialogRef} className="dlg" role="alertdialog" aria-modal="true" aria-labelledby="dsm-forget-title" onClick={(e) => e.stopPropagation()}>
+            <h3 id="dsm-forget-title" className="dlg-title">仅移除这条回收站记录？</h3>
+            <p className="dlg-text">该会话的日志已不在磁盘上（可能被外部删除或移走），恢复不可能成功。这里只清理回收站里的这条记录，<b>不会删除任何文件</b>；如果日志其实还在别处，请先取消并在工作区目录里确认。</p>
+            <div className="dlg-actions">
+              <button type="button" className="archv-btn" disabled={trashBusy !== null} onClick={() => setForgetTarget(null)}>取消</button>
+              <button type="button" className="archv-btn archv-del" disabled={trashBusy !== null} onClick={() => forgetTrash(forgetTarget.sessionId)}>仅移除记录</button>
             </div>
           </div>
         </div>
@@ -2868,6 +2931,7 @@ const SIDEBAR_AUG_CSS = `
 .dsm-trash-list{display:flex;flex-direction:column;gap:6px;max-height:260px;overflow:auto}
 .dsm-trash-row{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:9px;background:var(--dsw-alias-bg-layer-2)}
 .dsm-trash-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;color:var(--dsw-alias-label-primary)}
+.dsm-trash-missing{flex:none;margin-left:6px;padding:1px 6px;border-radius:9px;font-style:normal;font-size:10.5px;line-height:1.6;color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l2)}
 .dsm-trash-date{font-size:11px;color:var(--dsw-alias-label-tertiary);flex:none;white-space:nowrap}
 .dsm-trash-actions{display:flex;gap:6px;flex:none}.dsm-trash-actions .archv-btn{min-width:72px}
 .dsm-trash-empty{font-size:12px;color:var(--dsw-alias-label-tertiary);padding:6px 2px}

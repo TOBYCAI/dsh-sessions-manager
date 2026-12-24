@@ -166,6 +166,7 @@ At the same time, the plugin marks the session in **DSH's native archive**. This
 
 - **Restore**: Returns the session to its original workspace and pre-delete state.
 - **Permanently Delete**: Physically removes the log directory (including any older coexisting log generations) and writes a tombstone so stale host indexes cannot resurrect it.
+- **Remove Record Only** (ghost entry): when the log was deleted or moved outside the plugin and neither restore nor permanent delete can succeed, this clears just the recycle-bin record and writes a tombstone. It deletes **no files**—if the log is still on disk or the backend can still read the session, the request is refused so this never becomes a shortcut around permanent delete.
 - **Subagent Cascading**: Deleting a parent session includes its entire subagent subtree by default (you can uncheck this in the confirmation dialog). Restoring and purging cascade the same way, while individually deleted subagents are never re-adopted by their parent.
 - **Empty & Retention Policy**: Purge all items at once, configure automatic retention (Forever by default, or 7 / 30 / 90 days), and verify on-disk log integrity.
 
@@ -234,7 +235,7 @@ Because newly created sessions always write header and lifecycle metadata frames
 
 ## Compatibility
 
-Supports **DSH `0.2.0` and later** (tested through `0.3.0-rc.2`), with client bundles compatible with both React 18 and React 19 runtimes, on both DSH Desktop and `dsh web` across macOS, Windows, and Linux.
+Supports **DSH `0.2.0` and later** (verified through `0.3.0-rc.5`), with client bundles compatible with both React 18 and React 19 runtimes, on both DSH Desktop and `dsh web` across macOS, Windows, and Linux.
 
 | Runtime | Support Level | Notes |
 |---|---|---|

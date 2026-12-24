@@ -958,6 +958,56 @@ export function apply(ctx) {
 
   // Permanently erase a trashed session: physically delete its log (still in
   // the original workspace dir) and detach it from any workspace so DSH drops it.
+  /**
+   * 定位回收站条目的物理日志。
+   *
+   * 三个字段刻意分开，因为「知道路径」「文件还在」「后端还认这个 id」是三件事：
+   * - `target`：路径（可能是推导出来的，不保证存在），供 purge 直接 unlink；
+   * - `onDisk`：该路径 stat 命中，**唯一**能证明文件真在盘上的证据；
+   * - `header`：后端仍能给出 header，说明存储/内存里还有这个会话。
+   *
+   * @returns {Promise<{target: string|null, header: object|null, onDisk: boolean}>}
+   */
+  async function locateTrashArtifacts(sid, entry) {
+    let target = null
+    let locatedHeader = null
+    try {
+      const entries = await persistence.listEntries()
+      const current = entries.find((e) => e.id === sid)
+      locatedHeader = current ? current.header : null
+      // locateVerified：legacy 走官方 locate；handle 时代官方收走了 locate，
+      // 改由三层守卫推导（root → 目录结构 → id 归属），失败返回 null。
+      // 比仅靠回收站条目里的 originalPath 更可靠：originalPath 过期或缺失时
+      // 仍能从当前存储布局重新推导。
+      const located = current ? await persistence.locateVerified(current.header) : null
+      if (located && typeof located.path === 'string') target = located.path
+    } catch (e) {}
+    // 幽灵记录兜底：会话不在 list 里（后端索引滞后/索引缺失）但日志仍在盘上。
+    // 用 statSession 拿官方 header，再走守卫推导，避免退化成「只删单文件」
+    // 或直接 409 拒绝。
+    if (!locatedHeader && typeof persistence.statSession === 'function') {
+      try {
+        const snap = await persistence.statSession(sid)
+        if (snap && snap.header) {
+          locatedHeader = snap.header
+          const located = await persistence.locateVerified(snap.header)
+          if (located && typeof located.path === 'string') target = located.path
+        }
+      } catch (e) {}
+    }
+    if (!target && typeof entry.originalPath === 'string') {
+      // 兜底路径必须先验存在：originalPath 可能是老代命名拼出来的假路径，
+      // 采信它会让下面的 unlink 对着空气操作（ENOENT 被当成功后仍写 tombstone，
+      // 条目从此不可回退 —— issue #26 现象 2）。
+      const ok = await stat(entry.originalPath).then(() => true).catch(() => false)
+      if (ok) target = entry.originalPath
+    }
+    // 推导路径不等于文件还在。purge 照旧拿 target 去 unlink（ENOENT 无害），
+    // 但「仅移除记录」必须靠 onDisk 才能下结论，不许拿推算当证据。
+    const onDisk = target ? await stat(target).then(() => true).catch(() => false) : false
+    return { target, header: locatedHeader, onDisk }
+  }
+
   async function purgeFromTrash(sid) {
     requireSessionId(sid)
     requireCapability(capabilities, 'purge')
@@ -965,39 +1015,7 @@ export function apply(ctx) {
     await mutateTrash(async (store) => {
       const entry = store.items.find((t) => String(t.sessionId) === sid)
       if (!entry) { const error = new Error('回收站中找不到该会话'); error.status = 404; throw error }
-      let target = null
-      let locatedHeader = null
-      try {
-        const entries = await persistence.listEntries()
-        const current = entries.find((entry) => entry.id === sid)
-        locatedHeader = current ? current.header : null
-        // locateVerified：legacy 走官方 locate；handle 时代官方收走了 locate，
-        // 改由三层守卫推导（root → 目录结构 → id 归属），失败返回 null。
-        // 比仅靠回收站条目里的 originalPath 更可靠：originalPath 过期或缺失时
-        // 仍能从当前存储布局重新推导。
-        const located = current ? await persistence.locateVerified(current.header) : null
-        if (located && typeof located.path === 'string') target = located.path
-      } catch (e) {}
-      // 幽灵记录兜底：会话不在 list 里（后端索引滞后/索引缺失）但日志仍在盘上。
-      // 用 statSession 拿官方 header，再走守卫推导，避免退化成「只删单文件」
-      // 或直接 409 拒绝。
-      if (!locatedHeader && typeof persistence.statSession === 'function') {
-        try {
-          const snap = await persistence.statSession(sid)
-          if (snap && snap.header) {
-            locatedHeader = snap.header
-            const located = await persistence.locateVerified(snap.header)
-            if (located && typeof located.path === 'string') target = located.path
-          }
-        } catch (e) {}
-      }
-      if (!target && typeof entry.originalPath === 'string') {
-        // 兜底路径必须先验存在：originalPath 可能是老代命名拼出来的假路径，
-        // 采信它会让下面的 unlink 对着空气操作（ENOENT 被当成功后仍写 tombstone，
-        // 条目从此不可回退 —— issue #26 现象 2）。
-        const ok = await stat(entry.originalPath).then(() => true).catch(() => false)
-        if (ok) target = entry.originalPath
-      }
+      const { target, header: locatedHeader } = await locateTrashArtifacts(sid, entry)
       if (!target) {
         const error = new Error('无法确认该会话的物理日志位置（日志可能已被外部移动或删除），已停止永久删除')
         error.status = 409
@@ -1106,6 +1124,47 @@ export function apply(ctx) {
     // 在这里落盘即覆盖所有路径，且"删除成功"不早于状态落盘。
     try { await tags.removeIds([sid]) } catch (e) { /* 标签清理失败不阻塞删除结果 */ }
     return { ok: true, purged: true }
+  }
+
+  // ---- 幽灵条目：只移除记录 ----------------------------------------------
+  // issue #34：日志在插件之外被删或移走之后，条目既 purge 不掉（409
+  // DSM_SESSION_LOG_MISSING）也恢复不了，永久滞留在回收站。
+  //
+  // 这个入口只做一件事：把记录从回收站索引里拿掉，并写墓碑防止回魂。
+  // 它**不删任何文件**，所以必须严格设限——只要还有任何证据表明日志存在
+  // （stat 命中，或后端仍能给出 header），就拒绝并让用户走彻底删除。
+  // 否则它会变成绕过彻底删除的捷径，把真实数据留成看不见的孤儿。
+  async function forgetFromTrash(sid) {
+    requireSessionId(sid)
+    requireCapability(capabilities, 'purge')
+    let forgotten = false
+    await mutateTrash(async (store) => {
+      const entry = store.items.find((t) => String(t.sessionId) === sid)
+      if (!entry) { const error = new Error('回收站中找不到该会话'); error.status = 404; throw error }
+      const probe = await locateTrashArtifacts(sid, entry)
+      if (probe.onDisk) {
+        const error = new Error('该会话的日志仍在磁盘上，不能用「仅移除记录」；请改用彻底删除')
+        error.status = 409
+        error.code = 'DSM_SESSION_LOG_PRESENT'
+        throw error
+      }
+      if (probe.header) {
+        // 后端还认这个 id：可能是索引滞后，也可能日志在别的布局里。这种情况
+        // 宁可让用户重启后重试，也不要留下一个谁都看不见的孤儿。
+        const error = new Error('后端仍能读到该会话（可能是索引滞后），暂不能用「仅移除记录」；请重启 DSH 后重试')
+        error.status = 409
+        error.code = 'DSM_SESSION_STILL_KNOWN'
+        throw error
+      }
+      if (!store.purgedSessionIds.includes(sid)) store.purgedSessionIds.push(sid)
+      store.items = store.items.filter((t) => String(t.sessionId) !== sid)
+      await writeTrashStore(store)
+      forgotten = true
+    })
+    if (!forgotten) throw new Error('移除记录失败')
+    try { await stars.removeIds([sid]) } catch (e) { /* 星标清理失败不阻塞结果 */ }
+    try { await tags.removeIds([sid]) } catch (e) { /* 标签清理失败不阻塞结果 */ }
+    return { ok: true, forgotten: true }
   }
 
   async function trashSettings(next) {
@@ -2535,6 +2594,34 @@ export function apply(ctx) {
             return r
           })
           json(res, { ...out, cascaded: cascaded.filter((r) => r.ok).length })
+        } catch (e) {
+          json(res, { ok: false, code: e && e.code, error: String((e && e.message) || e) }, errorStatus(e))
+        }
+      },
+    }))
+
+    // issue #34：回收站里的幽灵条目（日志已被插件之外删掉/移走）只移除记录。
+    // 严格只清理索引——任何一条还能证明日志存在的都会被逐条拒绝。
+    disposers.push(ctx.webServer.register({
+      kind: 'exact',
+      path: '/archived-sessions/trash/forget',
+      handler: async (req, res) => {
+        try {
+          const body = await readJsonBody(req)
+          const ids = parseIds(body)
+          if (!ids || ids.length === 0) return json(res, { ok: false, error: 'missing sessionIds' }, 400)
+          const results = []
+          for (const sid of ids) {
+            try {
+              results.push({ sessionId: sid, ok: true, ...(await forgetFromTrash(sid)) })
+              metaCache.invalidate(sid)
+              await titleIndex.remove([sid]).catch(() => {})
+              await emptyIndex.remove([sid]).catch(() => {})
+            } catch (e) {
+              results.push({ sessionId: sid, ok: false, code: e && e.code, error: String((e && e.message) || e) })
+            }
+          }
+          json(res, { ok: true, forgotten: results.filter((r) => r.ok).length, results })
         } catch (e) {
           json(res, { ok: false, code: e && e.code, error: String((e && e.message) || e) }, errorStatus(e))
         }

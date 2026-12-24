@@ -11,13 +11,13 @@
 // NOT prove runtime compatibility (see compat-runtime.mjs) — it catches source
 // drift early so a human can review before users hit it.
 //
-// Usage: node scripts/check-upstream-contract.mjs [v0.3.0-rc.2]
+// Usage: node scripts/check-upstream-contract.mjs [v0.3.0-rc.5]
 import { readFile, mkdtemp, rm } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
-const tag = process.argv[2] || 'v0.3.0-rc.2'
+const tag = process.argv[2] || 'v0.3.0-rc.5'
 const version = tag.replace(/^v/, '')
 const REGISTRY = 'https://registry.npmjs.org'
 
