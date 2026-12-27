@@ -1912,7 +1912,9 @@ function SessionPanel({ workspacesSvc }) {
     if (it.hasWorkspace && it.workspaceGone) {
       return <span className="archv-wtag archv-wgone" title={(it.workspacePath || '') + '（原工作区已删除）'}>工作区已删 · {pathName(it.workspacePath) || '?'}</span>
     }
-    const wName = it.workspaceTitle || pathName(it.workspacePath)
+    // 0.4 下 hasWorkspace=false 即「未归属工作区」，即使 header.cwd 非空也显示「未分组」；
+    // 旧版 hasWorkspace=true 时仍需 pathName 兜底显示目录名。
+    const wName = it.workspaceTitle || (it.hasWorkspace ? pathName(it.workspacePath) : null)
     if (wName) return <span className="archv-wtag" title={it.workspacePath || ''}>{wName}</span>
     return <span className="archv-wtag">未分组</span>
   }
@@ -2261,11 +2263,10 @@ function SessionPanel({ workspacesSvc }) {
                         完全没有路径 = 未分组；有路径但已不在注册表 = 工作区已删。 */}
                     <option value={WS_UNGROUPED}>未分组</option>
                     <option value={WS_GONE}>工作区已删</option>
-                    {workspaces.map((w) => <option key={w.workspaceId} value={w.path}>{w.title}</option>)}
-                    {/* 已存筛选可能指向已删除的工作区：补一个兜底 option，select 永不显示空白。
-                        两个哨兵不是路径，不能走这条兜底（否则会渲染成「已删工作区 · ?」）。 */}
-                    {workspaceFilter !== 'all' && workspaceFilter !== WS_UNGROUPED && workspaceFilter !== WS_GONE && !workspaces.some((w) => w.path === workspaceFilter) && (
-                      <option value={workspaceFilter}>已删工作区 · {pathName(workspaceFilter) || '?'}</option>
+                    {workspaces.map((w) => <option key={w.workspaceId} value={w.workspaceId}>{w.title}</option>)}
+                    {/* 已存筛选可能指向已删除的工作区或旧版路径值：补一个兜底 option，select 永不显示空白。 */}
+                    {workspaceFilter !== 'all' && workspaceFilter !== WS_UNGROUPED && workspaceFilter !== WS_GONE && !workspaces.some((w) => w.workspaceId === workspaceFilter || w.path === workspaceFilter) && (
+                      <option value={workspaceFilter}>已删工作区 · {pathName(workspaceFilter) || workspaceFilter}</option>
                     )}
                   </select>
                 </div>

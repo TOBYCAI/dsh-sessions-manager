@@ -573,9 +573,10 @@ export const WS_GONE = '__workspace_gone__'
  * 工作区筛选谓词：把「全部 / 未分组 / 工作区已删 / 具体路径」四种口径收敛到
  * 一处，client 侧只管调用（口径可单测，别在渲染管线里散落条件）。
  *
- * `hasWorkspace` / `workspaceGone` 由 host 侧 buildItem 给出（src/index.js:
- * `workspaceGone: !!(cwd && !ws)`、`hasWorkspace: !!cwd`）；字段缺失时按
- * workspacePath 兜底，保证旧数据/手造数据也能筛。
+ * `hasWorkspace` / `workspaceGone` 由 host 侧 buildItem 给出：旧版为
+ * `workspaceGone: !!(cwd && !ws)`、`hasWorkspace: !!cwd`；DSH 0.4 环境模型下
+ * item 额外带 `workspaceId`（字符串或 null），未归属会话即使带 `cwd` 也不会被算进
+ * 同目录工作区。没有 `workspaceId` 字段的旧数据/手造数据按 `hasWorkspace` / `workspacePath` 兜底。
  *
  * @param {object|null|undefined} item /archived-sessions/sessions 的一行
  * @param {string} [workspaceFilter='all']
@@ -586,6 +587,14 @@ export function matchWorkspaceFilter(item, workspaceFilter = 'all') {
   if (sel === 'all') return true
   const it = item && typeof item === 'object' ? item : {}
   const path = typeof it.workspacePath === 'string' ? it.workspacePath : ''
+  // 新版 host 返回 workspaceId（字符串或 null）时，未归属会话即使 cwd 与同主目录相同也不归进该工作区。
+  if (it.workspaceId !== undefined) {
+    if (sel === WS_UNGROUPED) return !it.workspaceId
+    if (sel === WS_GONE) return !!it.workspaceGone
+    if (!it.workspaceId) return false
+    // 同时兼容按 workspaceId 选择（新下拉）与旧保存筛选里存的主目录路径。
+    return it.workspaceId === sel || path === sel
+  }
   const hasPath = typeof it.hasWorkspace === 'boolean' ? it.hasWorkspace : !!path
   if (sel === WS_UNGROUPED) return !hasPath
   if (sel === WS_GONE) return hasPath && !!it.workspaceGone

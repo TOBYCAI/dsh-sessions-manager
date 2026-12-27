@@ -980,6 +980,20 @@ test('matchWorkspaceFilter keeps exact-path matching for real workspaces', () =>
   assert.equal(matchWorkspaceFilter({ workspacePath: '/w1' }, WS_GONE), false)
 })
 
+test('matchWorkspaceFilter uses workspaceId when present so cwd does not fake membership (0.4)', () => {
+  const owned = { sessionId: 'a', workspaceId: 'ws-1', workspacePath: '/main', hasWorkspace: true, workspaceGone: false }
+  const stray = { sessionId: 'b', workspaceId: null, workspacePath: '/main', hasWorkspace: false, workspaceGone: false }
+  assert.equal(matchWorkspaceFilter(owned, WS_UNGROUPED), false)
+  assert.equal(matchWorkspaceFilter(stray, WS_UNGROUPED), true, 'cwd 等于主目录但未记账 = 未分组')
+  assert.equal(matchWorkspaceFilter(stray, WS_GONE), false, '0.4 不再报工作区已删')
+  assert.equal(matchWorkspaceFilter(stray, 'ws-1'), false)
+  assert.equal(matchWorkspaceFilter(stray, '/main'), false, '按路径筛工作区也不能误捞同 cwd 的未分组会话')
+  assert.equal(matchWorkspaceFilter(owned, 'ws-1'), true)
+  assert.equal(matchWorkspaceFilter(owned, '/main'), true, '兼容旧版保存筛选里存的主目录路径')
+  // 选中某个具体工作区时不得把 WS_UNGROUPED / WS_GONE 哨兵当 id 误匹配
+  assert.equal(matchWorkspaceFilter(owned, WS_GONE), false)
+})
+
 test('saved filters round-trip the #29 sentinels without degradation', () => {
   for (const ws of [WS_UNGROUPED, WS_GONE]) {
     const snap = filterSnapshotOf({ filter: 'all', workspaceFilter: ws, sortBy: 'newest', tagFilter: '' })
