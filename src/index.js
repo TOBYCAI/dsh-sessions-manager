@@ -59,6 +59,45 @@ const MAX_FETCHES = 12   // fetch 记录上限（防响应过大）
 const MAX_FILES = 20     // write/edit 文件列表上限
 const MAX_STORAGE_TOP = 50 // 存储排行返回上限（防响应过大）
 
+const CORDIS_EFFECT_META = Symbol.for('cordis.effect')
+
+/**
+ * 销毁指定会话的驻留 Agent，释放其持有的日志写句柄。
+ *
+ * DSH 0.4 的 archiveSession({ stopActivity: true }) 与 workspace/session-stop 只取消运行中的回合，
+ * 不销毁普通会话的驻留 Agent；而 Web 端 SessionController 调用 ctx.agents.resume() 后未保留
+ * AgentHandle.dispose，写句柄会一直持有到进程退出，导致 reserveDeletion 以 SessionAlreadyOwnedError 拒绝。
+ *
+ * agent-loop 在调用方 ownerCtx 上注册的 `agentLoop.lifecycle(<sid>)` effect，其 disposer 与
+ * AgentHandle.dispose 共享同一 teardown（停止驱动并等待收敛、关闭写句柄、从注册表 detach）。
+ * 这里遍历 registry.values() 与各 runtime.fibers，按精确标签匹配并 await 该 disposer；
+ * 未驻留或已被销毁（如子代理已被 disposeStopped 清理）时返回 false。仅关闭内存实例，不改动磁盘日志，
+ * 会话后续恢复并重新打开时会重新走 resume 获取写句柄。
+ *
+ * @param {import('@deepseek-ai/cordis').Context} ctx 宿主插件上下文。
+ * @param {string} sid 会话 ID。
+ * @returns {Promise<boolean>} 是否找到并执行了驻留 Agent 的销毁器。
+ */
+export async function releaseResidentAgent(ctx, sid) {
+  const label = `agentLoop.lifecycle(${sid})`
+  const registry = ctx && ctx.registry
+  if (!registry || typeof registry.values !== 'function') return false
+  for (const runtime of registry.values()) {
+    if (!runtime || !runtime.fibers) continue
+    for (const fiber of [...runtime.fibers]) {
+      if (!fiber || !fiber._disposables) continue
+      for (const disposer of [...fiber._disposables]) {
+        const meta = typeof disposer === 'function' && disposer[CORDIS_EFFECT_META]
+        if (meta && meta.label === label) {
+          await disposer()
+          return true
+        }
+      }
+    }
+  }
+  return false
+}
+
 function json(res, value, status = 200) {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
   res.end(JSON.stringify(value))
@@ -796,6 +835,10 @@ export function apply(ctx) {
         try { await archiveOne(sid) } catch (e) { /* 原生归档失败不阻塞删除：DOM shim 仍兜底 */ }
       }
     }
+    if (capabilities.workspaceOwnership === 'id') {
+      // 放在 !archived 之外，覆盖移入前已归档但仍驻留的会话；归档只挡后续唤醒，驻留写句柄需销毁 Agent 释放。
+      await releaseResidentAgent(ctx, sid)
+    }
     await mutateTrash((store) => {
       const entry = {
         // v3.6.2 #7：不再把 cwd/裸 id 冒充标题永久定格——存 null，预热解出后
@@ -881,7 +924,7 @@ export function apply(ctx) {
         results.push({ sessionId: kid, ok: true, ...(await op(kid)) })
         metaCache.invalidate(kid)
       } catch (e) {
-        results.push({ sessionId: kid, ok: false, error: String((e && e.message) || e) })
+        results.push({ sessionId: kid, ok: false, code: e && e.code, error: String((e && e.message) || e) })
       }
     }
     return results
@@ -1081,29 +1124,19 @@ export function apply(ctx) {
         error.status = 409
         throw error
       }
-      // Persist the tombstone before any irreversible work. A crash after this
-      // point may leave the trash item retryable, but can never resurrect the
-      // session in a later list baseline.
-      if (!store.purgedSessionIds.includes(sid)) store.purgedSessionIds.push(sid)
-      await writeTrashStore(store)
       // A freshly-created or recently-opened Session can remain resident after
       // its file is unlinked. Flush once, then use SessionStore's entered-record
       // detach capability so DSH emits host/session-removed and the client list
       // drops the row instead of resurrecting it from live memory.
       // DSH 0.4 起，会话有没有运行中的任务决定了写句柄是否被驻留 Agent 持有，
-      // 而 `persistence.retirements` 已经删掉。此时正确的做法是：先归档并请求
-      // 停止任务（archiveSession 的 stopActivity），再交给 reserveDeletion 持锁
-      // 删除——被占用时它会安全拒绝，而不是像旧路径那样先 detach 再删文件，
-      // 删失败就把会话从 SessionStore 里弄丢（issue #36）。
+      // 而 `persistence.retirements` 已经删掉。此时先确保已归档并销毁驻留 Agent
+      // 释放写句柄，再交给 reserveDeletion 持锁删除——不先 detach（issue #36）。
       const hasDeletionReservation = !!(sp && typeof sp.reserveDeletion === 'function')
       if (hasDeletionReservation) {
-        try {
-          if (w && Array.isArray(w.archivedSessionIds) && !w.archivedSessionIds.includes(sid)) {
-            await w.archiveSession(sid, { stopActivity: true })
-          }
-        } catch (e) {
-          // 归档失败不阻塞删除：真正兜底的是 reserveDeletion 的占用检测。
+        if (w && Array.isArray(w.archivedSessionIds) && !w.archivedSessionIds.includes(sid)) {
+          await w.archiveSession(sid, { stopActivity: true })
         }
+        await releaseResidentAgent(ctx, sid)
       } else {
         try {
           const sessions = ctx.get('sessions')
@@ -1124,46 +1157,43 @@ export function apply(ctx) {
           throw error
         }
       }
-      if (target && persistence.kind === 'session-handle' && locatedHeader) {
-        // handle 时代：写所有权探测（活跃写者 409）→ 整目录删除 → 官方 stat 复核。
-        // 内部复用与移动同一套路径守卫；删除失败会带 status 冒泡。
-        await purgeSessionArtifacts(sp, sid, locatedHeader)
-      } else if (target) {
-        try { await unlink(target) } catch (e) { if (e && e.code !== 'ENOENT') throw new Error('删除文件失败：' + String((e && e.message) || e)) }
-        // legacy 布局：同一会话目录里可能并存多代日志（session.jsonl.zstd 与
-        // session.v3.jsonl.zstd，见 issue #22 的实测）。只删最高代会让 DSH 回退
-        // 读到旧代，等于没删。这里把同目录其它代际一并清掉。
-        try {
-          const dir = dirname(target)
-          for (const name of await readdir(dir)) {
-            if (name === basename(target)) continue
-            if (!/^session(\.v\d+)?\.jsonl(\.zstd|\.zst)?$/.test(name)) continue
-            try { await unlink(join(dir, name)) } catch (e) { /* 单个旧代失败由下面的复核兜住 */ }
-          }
-        } catch (e) { /* 目录不可读：交给下面的复核 */ }
-      }
-      // 删除后复核：unlink 返回不代表文件真的没了（路径被并发改写、后端走了
-      // 另一份副本、或 purgeSessionArtifacts 只删了部分产物）。3.7.10 在这里
-      // 直接报成功并移除条目，用户看到的是「已彻底删除」而文件仍在原处，
-      // 之后 restore 只能得到 410 —— 条目和文件都回不去了（issue #26）。
-      {
+      // Persist the tombstone before irreversible file removal (after releasing resident writers),
+      // and roll it back on failure so a failed purge stays retryable without a stale tombstone.
+      if (!store.purgedSessionIds.includes(sid)) store.purgedSessionIds.push(sid)
+      await writeTrashStore(store)
+      try {
+        if (target && persistence.kind === 'session-handle' && locatedHeader) {
+          await purgeSessionArtifacts(sp, sid, locatedHeader)
+        } else if (target) {
+          try { await unlink(target) } catch (e) { if (e && e.code !== 'ENOENT') throw new Error('删除文件失败：' + String((e && e.message) || e)) }
+          // legacy 布局：同一会话目录里可能并存多代日志，一并清理（issue #22）。
+          try {
+            const dir = dirname(target)
+            for (const name of await readdir(dir)) {
+              if (name === basename(target)) continue
+              if (!/^session(\.v\d+)?\.jsonl(\.zstd|\.zst)?$/.test(name)) continue
+              try { await unlink(join(dir, name)) } catch (e) { /* 单个旧代失败由下面的复核兜住 */ }
+            }
+          } catch (e) { /* 目录不可读：交给下面的复核 */ }
+        }
+        // 删除后复核：日志仍可见则判为未完成，回滚墓碑以便重试（issue #26）。
         let stillThere = await stat(target).then(() => true).catch(() => false)
         if (!stillThere) {
-          // 目录里若还剩别的代际日志，DSH 仍能读到这本会话。
           try {
             const names = await readdir(dirname(target))
             stillThere = names.some((n) => /^session(\.v\d+)?\.jsonl(\.zstd|\.zst)?$/.test(n))
           } catch (e) { /* 目录已不在 = 干净 */ }
         }
         if (stillThere) {
-          // 回滚 tombstone：条目要留在回收站里可重试，且不能被判成「已彻底删除」。
-          store.purgedSessionIds = store.purgedSessionIds.filter((id) => String(id) !== sid)
-          try { await writeTrashStore(store) } catch (e) { /* 回滚失败时条目仍在，下次重试 */ }
           const error = new Error('日志文件仍在磁盘上，彻底删除未完成；回收站条目已保留，可重试')
           error.status = 409
           error.code = 'DSM_PURGE_INCOMPLETE'
           throw error
         }
+      } catch (e) {
+        store.purgedSessionIds = store.purgedSessionIds.filter((id) => String(id) !== sid)
+        try { await writeTrashStore(store) } catch (_) { /* 回滚失败时条目仍在 */ }
+        throw e
       }
       try { for (const ent of w.list()) { if (ent.sessionIds.includes(sid)) { try { await ent.detachSession(sid) } catch (e) {} } } } catch (e) {}
       if (hasDeletionReservation) {
@@ -2704,7 +2734,7 @@ export function apply(ctx) {
             try { await emptyIndex.remove([kid]) } catch (e) {}
             return r
           })
-          json(res, { ...out, cascaded: cascaded.filter((r) => r.ok).length })
+          json(res, { ...out, cascaded: cascaded.filter((r) => r.ok).length, cascadedFailed: cascaded.filter((r) => !r.ok) })
         } catch (e) {
           json(res, { ok: false, code: e && e.code, error: String((e && e.message) || e) }, errorStatus(e))
         }
@@ -2755,13 +2785,14 @@ export function apply(ctx) {
               await titleIndex.remove([sid]).catch(() => {})
               await emptyIndex.remove([sid]).catch(() => {})
               // 与单条彻底删除一致：连带回收的子代理一并清掉。
-              await cascadeTrashChildren(sid, async (kid) => {
+              const cascaded = await cascadeTrashChildren(sid, async (kid) => {
                 const r = await purgeFromTrash(kid)
                 try { await titleIndex.remove([kid]) } catch (e) {}
                 try { await emptyIndex.remove([kid]) } catch (e) {}
                 return r
               })
-            } catch (e) { results.push({ sessionId: sid, ok: false, error: String((e && e.message) || e) }) }
+              results.push(...cascaded.filter((r) => !r.ok))
+            } catch (e) { results.push({ sessionId: sid, ok: false, code: e && e.code, error: String((e && e.message) || e) }) }
           }
           json(res, { ok: true, purged: results.filter((r) => r.ok).length, results })
         } catch (e) {

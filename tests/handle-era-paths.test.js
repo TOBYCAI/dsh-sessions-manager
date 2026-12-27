@@ -92,7 +92,7 @@ test('purge refuses an actively-writing session with 409', async () => {
     root,
     async open() { const e = new Error('already owned'); e.name = 'SessionAlreadyOwnedError'; throw e },
   }
-  await assert.rejects(() => purgeSessionArtifacts(sp, 'x', { id: 'x', cwd: '/w' }), (e) => e.status === 409 && e.code === 'DSM_SESSION_BUSY' && /仍被 DSH 占用/.test(e.message))
+  await assert.rejects(() => purgeSessionArtifacts(sp, 'x', { id: 'x', cwd: '/w' }), (e) => e.status === 409 && e.code === 'DSM_SESSION_BUSY' && /仍被占用/.test(e.message))
 })
 
 // ---- DSH 0.4 的官方删除预留（issue #36）------------------------------------

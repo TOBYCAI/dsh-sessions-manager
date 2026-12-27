@@ -112,11 +112,10 @@ async function removeSourceDir(sessionDir) {
 
 // 活跃写者（409）提示。0.1.3 起官方 session handle 是「单写者」：agent-loop
 // 在 resume 一个会话时先 open(id,'write') 取写所有权并持有到 agent 卸载，所以
-// 在 DSH 里点开过的会话都处于被占用状态。runtime 未提供任何能远程释放该所有权
-// 的公共 API（无 unloadSession / closeSession / evict），因此插件不能替用户解锁，
-// 只能如实说明可操作的自救路径，并靠「重试」让用户切走会话后原地再试一次。
+// 在 DSH 里点开过的会话都处于被占用状态。跨进程写锁或未知持有者仍可能占用写句柄，
+// 删除路由返回 409 供用户原地重试。
 const BUSY_MOVE_MESSAGE = '该会话仍被 DSH 占用写句柄，暂时无法移动。切走该会话或重启 DSH 后再试。'
-const BUSY_PURGE_MESSAGE = '该会话仍被 DSH 占用写句柄（通常是驻留中的会话），暂时无法彻底删除。请先归档该会话，或重启 DSH 后再试。'
+const BUSY_PURGE_MESSAGE = '该会话仍被占用写句柄（可能被其他 DSH 进程持有），暂时无法彻底删除，请稍后重试。'
 
 function conflictError(message) {
   const error = new Error(message)

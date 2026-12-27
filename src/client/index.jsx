@@ -1718,8 +1718,21 @@ function SessionPanel({ workspacesSvc }) {
   const purgeTrash = (sid) => {
     if (trashBusy) return
     setTrashBusy(sid)
+    setError(null)
+    setRetry(null)
     postJSON('/archived-sessions/trash/purge', { sessionId: sid })
-      .then(() => { setTrashBusy(null); showToast('已彻底删除'); dsmMarkPurged([sid]); dsmLoadTrashIds(); loadTrash() })
+      .then((r) => {
+        setTrashBusy(null)
+        dsmMarkPurged([sid]); dsmLoadTrashIds(); loadTrash()
+        const failedKids = (r && Array.isArray(r.cascadedFailed)) ? r.cascadedFailed : []
+        if (failedKids.length) {
+          setError(`主会话已删除，但 ${failedKids.length} 个子会话删除失败：${failedKids[0].error || failedKids[0].sessionId}`)
+          setRetry({ run: () => purgeAllTrash(failedKids.map((f) => f.sessionId)) })
+        } else {
+          showToast('已彻底删除')
+          setRetry(null)
+        }
+      })
       .catch((e) => {
         setTrashBusy(null)
         const msg = String((e && e.message) || e)
@@ -1728,15 +1741,19 @@ function SessionPanel({ workspacesSvc }) {
         if ((e && e.code === 'DSM_SESSION_LOG_MISSING') || /物理日志位置/.test(msg)) {
           setTrashCheck(null)
           setError(`${msg}。这条记录可在校验后用「仅移除记录」清理，不会删除任何文件。`)
+          setRetry(null)
           return
         }
         setError(msg)
+        setRetry(e && e.code === BUSY_CODE ? { run: () => purgeTrash(sid) } : null)
       })
   }
-  const purgeAllTrash = () => {
-    if (trashBusy || !trash.length) return
+  const purgeAllTrash = (retryIds) => {
+    const all = (Array.isArray(retryIds) && retryIds.length) ? retryIds : trash.map((t) => t.sessionId)
+    if (trashBusy || !all.length) return
     setTrashBusy('__all')
-    const all = trash.map((t) => t.sessionId)
+    setError(null)
+    setRetry(null)
     postJSON('/archived-sessions/trash/purge-many', { sessionIds: all })
       .then((result) => {
         setTrashBusy(null)
@@ -1749,9 +1766,18 @@ function SessionPanel({ workspacesSvc }) {
         if (failed.length) {
           const first = failed[0]
           setError(`清理完成 ${succeeded.length} 条，失败 ${failed.length} 条：${first.error || first.sessionId}`)
-        } else showToast('已清空回收站')
+          const busyIds = failed.filter((f) => f.code === BUSY_CODE).map((f) => f.sessionId)
+          setRetry(busyIds.length ? { run: () => purgeAllTrash(busyIds) } : null)
+        } else {
+          showToast('已清空回收站')
+          setRetry(null)
+        }
       })
-      .catch((e) => { setTrashBusy(null); setError(String((e && e.message) || e)) })
+      .catch((e) => {
+        setTrashBusy(null)
+        setError(String((e && e.message) || e))
+        setRetry(e && e.code === BUSY_CODE ? { run: () => purgeAllTrash(all) } : null)
+      })
   }
 
   const doMove = (it) => {
