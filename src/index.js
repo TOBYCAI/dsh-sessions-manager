@@ -324,10 +324,36 @@ export function apply(ctx) {
 
   let wsByPath = {}
 
+  // DSH 0.4 把「工作区 → 主目录」从实体字段挪进了 environments：实体只剩
+  // defaultEnvironmentId，路径要问 registry.environments.mainDirectory()。
+  // 拿不到归属时绝不回退到「按 cwd 猜」——0.4 允许多个工作区共用主目录，
+  // 猜出来的结果会把会话挂到错的分组上（PR #35）。
+  function hasEnvWorkspaceRegistry(registry) {
+    return !!(registry
+      && registry.environments
+      && typeof registry.environments.mainDirectory === 'function'
+      && typeof registry.resolveBySession === 'function')
+  }
+  function wsMainDir(registry, ent) {
+    if (!ent) return null
+    if (typeof ent.path === 'string' && ent.path) return ent.path
+    if (hasEnvWorkspaceRegistry(registry) && ent.defaultEnvironmentId) {
+      try { return registry.environments.mainDirectory(ent.defaultEnvironmentId) || null } catch (e) { return null }
+    }
+    return null
+  }
+  function wsOfSession(registry, byPath, sid, cwd) {
+    if (hasEnvWorkspaceRegistry(registry)) {
+      try { return registry.resolveBySession(String(sid)) || undefined } catch (e) { return undefined }
+    }
+    return cwd ? byPath[cwd] : undefined
+  }
+
   // 把原始元数据渲染成列表项。缓存命中与解码两条路径共用，保证输出一致。
   function buildItem(key, meta, usage, exposeUsage) {
     const cwd = meta.cwd || null
-    const ws = cwd ? wsByPath[cwd] : undefined
+    const hasEnvRegistry = hasEnvWorkspaceRegistry(w)
+    const ws = wsOfSession(w, wsByPath, key, cwd)
     const title = meta.title || null
     const display = title ? (String(title).length > MAX_TITLE ? String(title).slice(0, MAX_TITLE) + '…' : String(title)) : null
     const base = {
@@ -335,9 +361,12 @@ export function apply(ctx) {
       title: display,
       createdAt: meta.createdAt || null,
       workspacePath: cwd,
+      workspaceId: ws ? String(ws.id) : null,
       workspaceTitle: (ws && ws.title) ? ws.title : null,
-      workspaceGone: !!(cwd && !ws),
-      hasWorkspace: !!cwd,
+      // 0.4 的归属来自注册表而不是 cwd，「按 cwd 找不到工作区」不再等于
+      // 工作区被删——这时报「已删」会把每个会话都标错。
+      workspaceGone: hasEnvRegistry ? false : !!(cwd && !ws),
+      hasWorkspace: hasEnvRegistry ? !!ws : !!cwd,
     }
     // sizeBytes / updatedAt 只在需要的路由里带出（存储分析 / 自动归档 / 会话
     // 列表——3.7.0 起列表也要：分支组时间回退键读 updatedAt）。它们本就来自
@@ -925,7 +954,8 @@ export function apply(ctx) {
     let workspaceGone = false
     const cwd = (header && header.cwd) || (entry && entry.cwd) || null
     if (cwd) {
-      try { workspaceGone = !w.list().some((ent) => ent.path === cwd) } catch (e) { workspaceGone = false }
+      if (hasEnvWorkspaceRegistry(w)) workspaceGone = false
+      else { try { workspaceGone = !w.list().some((ent) => ent.path === cwd) } catch (e) { workspaceGone = false } }
     }
     return { ok: true, workspaceGone, verified, repairedPath }
   }
@@ -1680,7 +1710,7 @@ export function apply(ctx) {
   async function listWorkspaces() {
     const out = []
     try {
-      for (const ent of w.list()) out.push({ workspaceId: ent.id, title: ent.title, path: ent.path })
+      for (const ent of w.list()) out.push({ workspaceId: ent.id, title: ent.title, path: wsMainDir(w, ent) })
     } catch (e) { /* ignore */ }
     return out
   }
@@ -1800,8 +1830,12 @@ export function apply(ctx) {
       ])
     } catch (e) {}
     const visibleIds = ids.filter((id) => !hiddenIds.has(id))
+    // 0.4 的实体没有 path，这条按目录建的反查表不再成立；归属改由
+    // resolveBySession 直接问注册表，别让 wsByPath[undefined] 污染结果。
     wsByPath = {}
-    try { for (const ent of w.list()) wsByPath[ent.path] = ent } catch (e) { wsByPath = {} }
+    if (!hasEnvWorkspaceRegistry(w)) {
+      try { for (const ent of w.list()) wsByPath[ent.path] = ent } catch (e) { wsByPath = {} }
+    }
     const currentArchived = new Set((await archivedState().catch(() => ({ archivedSessionIds: [] }))).archivedSessionIds || [])
     const usage = await collectUsage(entries)
     // 先按指纹把「缓存命中」与「需要补齐」分开。
@@ -2466,7 +2500,9 @@ export function apply(ctx) {
           const hidden = new Set([...trashStore.items.map((item) => String(item.sessionId)), ...tombstones])
           const idStrs = ids.map(String).filter((id) => !hidden.has(id) && (materialized.has(id) || (live && live.get(id))))
           wsByPath = {}
-          try { for (const ent of w.list()) wsByPath[ent.path] = ent } catch (e) { wsByPath = {} }
+          if (!hasEnvWorkspaceRegistry(w)) {
+            try { for (const ent of w.list()) wsByPath[ent.path] = ent } catch (e) { wsByPath = {} }
+          }
           // issue #8：归档列表也复用「缓存直读 + 后台预热」的统一管线。
           // 旧实现逐条 resolveOne(id)（无 header、无指纹）——冷启动对每条归档
           // 会话整本解码，且连进程内缓存都永远命中不了。

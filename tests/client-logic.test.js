@@ -1074,3 +1074,28 @@ test('openSubagentToast side guidance points at the source session panel, not th
   // 未传 origin 的旧调用行为不变。
   assert.ok(openSubagentToast('ok', '', 'panel').text.includes('子代理'))
 })
+
+// ---- matchWorkspaceFilter：0.4 归属改按 workspaceId（PR #35）----------------
+test('matches by workspaceId when 0.4 provides one, even under a shared main dir', () => {
+  const a = { workspaceId: 'ws-a', workspacePath: '/repo/shared', hasWorkspace: true }
+  const b = { workspaceId: 'ws-b', workspacePath: '/repo/shared', hasWorkspace: true }
+  assert.equal(matchWorkspaceFilter(a, 'ws-a'), true)
+  assert.equal(matchWorkspaceFilter(b, 'ws-a'), false)
+  // 同一个主目录下有两个工作区，按 path 选会把另一个也筛进来
+  assert.equal(matchWorkspaceFilter(a, '/repo/shared'), false)
+})
+
+test('falls back to workspacePath on items without workspaceId', () => {
+  const it = { workspacePath: '/w1', hasWorkspace: true }
+  assert.equal(matchWorkspaceFilter(it, '/w1'), true)
+  assert.equal(matchWorkspaceFilter(it, '/w2'), false)
+})
+
+// ---- canDropOnWorkspace：0.4 同主目录下的不同工作区仍可拖入（PR #35）--------
+test('allows dropping when both sides carry different workspaceIds on a shared dir', () => {
+  const item = { sessionId: 'a', workspaceId: 'ws-a', workspacePath: '/repo/shared' }
+  const sameWs = { workspaceId: 'ws-a', path: '/repo/shared' }
+  const otherWs = { workspaceId: 'ws-b', path: '/repo/shared' }
+  assert.equal(canDropOnWorkspace(item, sameWs), false, '同一个工作区不能拖给自己')
+  assert.equal(canDropOnWorkspace(item, otherWs), true, '同主目录但不同工作区应放行')
+})

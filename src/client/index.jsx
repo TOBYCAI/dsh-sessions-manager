@@ -2263,10 +2263,10 @@ function SessionPanel({ workspacesSvc }) {
                         完全没有路径 = 未分组；有路径但已不在注册表 = 工作区已删。 */}
                     <option value={WS_UNGROUPED}>未分组</option>
                     <option value={WS_GONE}>工作区已删</option>
-                    {workspaces.map((w) => <option key={w.workspaceId} value={w.path}>{w.title}</option>)}
+                    {workspaces.map((w) => <option key={w.workspaceId} value={w.workspaceId}>{w.title}{w.path ? ' · ' + w.path : ''}</option>)}
                     {/* 已存筛选可能指向已删除的工作区：补一个兜底 option，select 永不显示空白。
                         两个哨兵不是路径，不能走这条兜底（否则会渲染成「已删工作区 · ?」）。 */}
-                    {workspaceFilter !== 'all' && workspaceFilter !== WS_UNGROUPED && workspaceFilter !== WS_GONE && !workspaces.some((w) => w.path === workspaceFilter) && (
+                    {workspaceFilter !== 'all' && workspaceFilter !== WS_UNGROUPED && workspaceFilter !== WS_GONE && !workspaces.some((w) => w.workspaceId === workspaceFilter) && (
                       <option value={workspaceFilter}>已删工作区 · {pathName(workspaceFilter) || '?'}</option>
                     )}
                   </select>
@@ -5033,7 +5033,7 @@ function installSidebarWorkspaceDrag() {
         toast(result.notes && result.notes.length ? result.notes.join(' ') : '该会话仍被 DSH 占用，已排队待移动；释放后会自动完成。')
         return
       }
-      sessions.set(item.sessionId, { ...item, workspacePath: result.workspacePath || target.path, workspaceTitle: result.workspaceTitle || target.title })
+      sessions.set(item.sessionId, { ...item, workspaceId: result.workspaceId || target.workspaceId || item.workspaceId, workspacePath: result.workspacePath || target.path, workspaceTitle: result.workspaceTitle || target.title })
       await dsmLoadTrashIds()
       toast(result && result.already
         ? `已在「${result.workspaceTitle || target.title}」`

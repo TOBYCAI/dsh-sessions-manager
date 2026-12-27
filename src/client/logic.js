@@ -82,10 +82,15 @@ export function effectiveTitleOf(item, authoritativeTitles) {
   return auth ? String(auth) : ''
 }
 
-// 拖拽迁移前置校验：同工作区拦截（workspacePath 相等即拒绝）。
-// 无 workspacePath 的会话（如侧栏 live 行尚未同步）放行，由 host 最终裁决。
+// 拖拽迁移前置校验：同工作区拦截。
+// 0.4 允许多个工作区共用同一主目录，path 相等不再等于同一工作区——两边都有
+// workspaceId 时以 id 为准；id 缺失（侧栏 live 行、旧版本）才退回 path 比较。
+// 两者都没有则放行，由 host 最终裁决。
 export function canDropOnWorkspace(item, target) {
   if (!item || !target) return false
+  const itemId = item.workspaceId == null ? '' : String(item.workspaceId)
+  const targetId = target.workspaceId == null ? '' : String(target.workspaceId)
+  if (itemId && targetId) return itemId !== targetId
   if (item.workspacePath && target.path === item.workspacePath) return false
   return true
 }
@@ -586,9 +591,13 @@ export function matchWorkspaceFilter(item, workspaceFilter = 'all') {
   if (sel === 'all') return true
   const it = item && typeof item === 'object' ? item : {}
   const path = typeof it.workspacePath === 'string' ? it.workspacePath : ''
-  const hasPath = typeof it.hasWorkspace === 'boolean' ? it.hasWorkspace : !!path
+  const id = typeof it.workspaceId === 'string' ? it.workspaceId : ''
+  const hasPath = typeof it.hasWorkspace === 'boolean' ? it.hasWorkspace : (!!path || !!id)
   if (sel === WS_UNGROUPED) return !hasPath
   if (sel === WS_GONE) return hasPath && !!it.workspaceGone
+  // 0.4 的筛选项是 workspaceId（同一主目录下可以有多个工作区，按 path 会串）；
+  // 老版本没有 id，继续按 path 匹配。
+  if (id) return id === sel
   return path === sel
 }
 
