@@ -241,6 +241,7 @@ Supports **DSH `0.2.0` and later** (verified through `0.4.0-rc.1`), with client 
 
 | Runtime | Support Level | Notes |
 |---|---|---|
+| `0.4.x` | Full | Workspace ownership is recorded by `sessionIds`, with directories resolved via `environments.mainDirectory`; cross-workspace moves only change group membership and no longer relocate logs or rewrite frame0; permanent deletion goes through the official `reserveDeletion` reservation and returns 409 when the session is busy instead of detaching first |
 | `0.3.x` | Full | React 19 client runtime; projection-cache reads via `sessionProjections.getProjectionsFromCache`; side conversations (`origin: 'side'`) folded and cascaded as bound children, rewind sessions (`origin: 'rewind'`) treated as ordinary sessions |
 | `0.2.2 – 0.2.x` | Full | Uses official `contextMenus` registration, `settings.section.icon` slot, and `sessionProjectionCache` for zero-I/O cold titles |
 | `0.2.0 – 0.2.1` | Basic | Falls back to DOM menu injection and log-based title correction; remaining actions are gated by capability probing |

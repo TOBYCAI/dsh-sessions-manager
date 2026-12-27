@@ -241,6 +241,7 @@ DSH 为每个会话日志加了单写者锁：只要会话在界面中被打开�
 
 | Runtime 版本 | 适配状态 | 说明 |
 |---|---|---|
+| `0.4.x` | 完整支持 | 工作区归属改按 `sessionIds` 记账，目录取自 `environments.mainDirectory`；跨工作区移动只转移分组，不再搬日志目录、不再改写 frame0；彻底删除走官方 `reserveDeletion` 预留，被占用时返回 409 而不是先 detach |
 | `0.3.x` | 完整支持 | React 19 客户端运行时；投影缓存读取走 `sessionProjections.getProjectionsFromCache`；旁支会话（`origin: 'side'`）按绑定子会话折叠与级联管理，回退会话（`origin: 'rewind'`）按普通会话对待 |
 | `0.2.2 – 0.2.x` | 完整支持 | 接入官方 `contextMenus` 菜单注册、`settings.section.icon` 槽位与 `sessionProjectionCache` 持久投影缓存（零 I/O 冷标题读取） |
 | `0.2.0 – 0.2.1` | 基础支持 | 菜单自动回退至 DOM 注入、冷标题回退至日志修正；其余能力按宿主接口探测动态开放 |
