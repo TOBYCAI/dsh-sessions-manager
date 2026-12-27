@@ -1756,11 +1756,12 @@ function SessionPanel({ workspacesSvc }) {
 
   const doMove = (it) => {
     if (!canMove.available) { setError(canMove.reason || '当前环境不支持跨工作区移动'); return }
-    const targetPath = moveMode === 'new' ? newPath.trim() : wsPath(targetWs)
-    if (!targetPath) { setError('请选择已有工作区或输入新的目标目录路径'); return }
+    const targetPath = moveMode === 'new' ? newPath.trim() : null
+    const targetWorkspaceId = moveMode === 'new' ? null : targetWs
+    if (!targetPath && !targetWorkspaceId) { setError('请选择已有工作区或输入新的目标目录路径'); return }
     setBusy(it.sessionId)
     setError(null)
-    postActiveAware('/archived-sessions/move', { sessionId: it.sessionId, targetPath })
+    postActiveAware('/archived-sessions/move', { sessionId: it.sessionId, targetPath, targetWorkspaceId })
       .then((r) => {
         setBusy(null)
         setOpenMove(null)
@@ -1774,13 +1775,13 @@ function SessionPanel({ workspacesSvc }) {
           refresh()
           return
         }
-        showToast(`已把「${it.title || it.sessionId}」移到 ${r.workspaceTitle || targetPath}`)
+        showToast(`已把「${it.title || it.sessionId}」移到 ${r.workspaceTitle || targetPath || '目标工作区'}`)
         // 非致命提示（如源目录仍有旧代日志未自动清理）：错误样式 + 停留更久，
         // 让用户来得及读完再去决定怎么处理。
         if (Array.isArray(r.notes) && r.notes.length > 0) showToast(r.notes.join(' '), 'err')
         // 移动只改 workspacePath/workspaceTitle：本地替换该行，不整表 refresh。
         setSessions((s) => s && s.map((x) => (x.sessionId === it.sessionId
-          ? { ...x, workspacePath: r.workspacePath || targetPath, workspaceTitle: r.workspaceTitle || targetPath }
+          ? { ...x, workspacePath: r.workspacePath || targetPath || x.workspacePath, workspaceTitle: r.workspaceTitle || targetPath || x.workspaceTitle }
           : x)))
         setRetry(null)
       })
@@ -1818,12 +1819,13 @@ function SessionPanel({ workspacesSvc }) {
     const ids = (Array.isArray(retryIds) && retryIds.length) ? retryIds : selIds
     if (!ids.length || busy) return
     if (!canMove.available) { setError(canMove.reason || '当前环境不支持跨工作区移动'); return }
-    const targetPath = moveMode === 'new' ? newPath.trim() : wsPath(targetWs)
-    if (!targetPath) { setError('请选择已有工作区或输入新的目标目录路径'); return }
+    const targetPath = moveMode === 'new' ? newPath.trim() : null
+    const targetWorkspaceId = moveMode === 'new' ? null : targetWs
+    if (!targetPath && !targetWorkspaceId) { setError('请选择已有工作区或输入新的目标目录路径'); return }
     setBusy('__batch__')
     setError(null)
     setRetry(null)
-    postActiveAware('/archived-sessions/move-many', { sessionIds: ids, targetPath })
+    postActiveAware('/archived-sessions/move-many', { sessionIds: ids, targetPath, targetWorkspaceId })
       .then((r) => {
         setBusy(null)
         setBatchMoveOpen(false)
@@ -1845,7 +1847,7 @@ function SessionPanel({ workspacesSvc }) {
           const busyIds = failed.filter((f) => f.code === BUSY_CODE).map((f) => f.sessionId)
           setRetry(busyIds.length ? { run: () => doBatchMove(busyIds) } : null)
         } else if (moved > 0) {
-          showToast(`已把 ${moved} 个会话移到 ${targetPath}`)
+          showToast(`已把 ${moved} 个会话移到 ${targetWs ? wsPath(targetWs) : targetPath}`)
           setRetry(null)
         } else {
           setRetry(null)
@@ -3476,7 +3478,7 @@ function installSidebarSessionMenuAug(ctx) {
           e.preventDefault()
           closeSub()
           closeMenu()
-          postActiveAware('/archived-sessions/move', { sessionId: info.id, targetPath: w.path })
+          postActiveAware('/archived-sessions/move', { sessionId: info.id, targetPath: w.path, targetWorkspaceId: w.workspaceId })
             .then((r) => {
               // 会话被 DSH 打开（活跃/未关闭）时服务端只登记排队：磁盘与工作区分组都没动。
               // 这条路径原先无条件报「移动成功」——2026-09-10 用户报的「说移动成功但还在
@@ -3697,7 +3699,7 @@ function installSidebarSessionMenuAug(ctx) {
               disabled: isCur,
               failureLabel: '移动失败',
               run: async () => {
-                const r = await postActiveAware('/archived-sessions/move', { sessionId: id, targetPath: w.path })
+                const r = await postActiveAware('/archived-sessions/move', { sessionId: id, targetPath: w.path, targetWorkspaceId: w.workspaceId })
                 // 移动成功后会话归属变了：让下一次打开菜单重新取快照，否则「（当前）」
                 // 仍标在旧工作区上。
                 menuSnapshot = { ...menuSnapshot, at: 0 }
@@ -5022,7 +5024,7 @@ function installSidebarWorkspaceDrag() {
     clearVisuals()
     row.classList.add('dsm-drag-busy')
     try {
-      const result = await postActiveAware('/archived-sessions/move', { sessionId: item.sessionId, targetPath: target.path })
+      const result = await postActiveAware('/archived-sessions/move', { sessionId: item.sessionId, targetPath: target.path, targetWorkspaceId: target.workspaceId })
       // 会话被 DSH 打开时服务端只登记排队：磁盘与工作区分组都没动。这条路径绝不能
       // 本地改行 + 报成功——那会让用户以为移动已完成，而侧栏刷新后该行又跳回原工作区
       //（用户 2026-09-10 报的「说移动成功但还在原工作区」就是这个）。排队时只如实说明。

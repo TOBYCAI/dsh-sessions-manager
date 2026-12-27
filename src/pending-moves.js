@@ -37,12 +37,15 @@ function normalizeStore(raw) {
   const seen = new Set()
   const source = raw && Array.isArray(raw.items) ? raw.items : []
   for (const item of source) {
-    if (!item || !isSafeId(item.sessionId) || typeof item.targetPath !== 'string' || item.targetPath.length === 0) continue
+    const hasPath = !!item && typeof item.targetPath === 'string' && item.targetPath.length > 0
+    const hasWorkspaceId = !!item && isSafeId(item.targetWorkspaceId)
+    if (!item || !isSafeId(item.sessionId) || (!hasPath && !hasWorkspaceId)) continue
     if (seen.has(item.sessionId)) continue
     seen.add(item.sessionId)
     items.push({
       sessionId: String(item.sessionId),
-      targetPath: String(item.targetPath),
+      targetPath: hasPath ? String(item.targetPath) : '',
+      ...(hasWorkspaceId ? { targetWorkspaceId: String(item.targetWorkspaceId) } : {}),
       queuedAt: Number.isFinite(item.queuedAt) ? Number(item.queuedAt) : Date.now(),
       attempts: Number.isSafeInteger(item.attempts) && item.attempts >= 0 ? Number(item.attempts) : 0,
     })
@@ -91,15 +94,21 @@ export function createPendingMoveStore(options = {}) {
     dir,
     list: async () => (await read()).items,
     has: async (sessionId) => (await read()).items.some((item) => item.sessionId === String(sessionId)),
-    queue: (sessionId, targetPath) => mutate((store) => {
-      if (!isSafeId(sessionId) || typeof targetPath !== 'string' || targetPath.length === 0) return null
+    queue: (sessionId, targetPath, targetWorkspaceId) => mutate((store) => {
+      const path = typeof targetPath === 'string' && targetPath.length > 0 ? String(targetPath) : ''
+      const workspaceId = isSafeId(targetWorkspaceId) ? String(targetWorkspaceId) : ''
+      if (!isSafeId(sessionId) || (!path && !workspaceId)) return null
       const existing = store.items.find((item) => item.sessionId === String(sessionId))
       if (existing) {
-        existing.targetPath = String(targetPath)
+        existing.targetPath = path
+        if (workspaceId) existing.targetWorkspaceId = workspaceId
+        else delete existing.targetWorkspaceId
         existing.attempts = 0
         return existing
       }
-      const item = { sessionId: String(sessionId), targetPath: String(targetPath), queuedAt: Date.now(), attempts: 0 }
+      const item = workspaceId
+        ? { sessionId: String(sessionId), targetPath: path, targetWorkspaceId: workspaceId, queuedAt: Date.now(), attempts: 0 }
+        : { sessionId: String(sessionId), targetPath: path, queuedAt: Date.now(), attempts: 0 }
       store.items.push(item)
       if (store.items.length > MAX_ITEMS) store.items.splice(0, store.items.length - MAX_ITEMS)
       return item

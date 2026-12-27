@@ -116,7 +116,7 @@ async function removeSourceDir(sessionDir) {
 // 的公共 API（无 unloadSession / closeSession / evict），因此插件不能替用户解锁，
 // 只能如实说明可操作的自救路径，并靠「重试」让用户切走会话后原地再试一次。
 const BUSY_MOVE_MESSAGE = '该会话仍被 DSH 占用写句柄，暂时无法移动。切走该会话或重启 DSH 后再试。'
-const BUSY_PURGE_MESSAGE = '该会话仍被 DSH 占用写句柄，暂时无法彻底删除。切走该会话或重启 DSH 后再试。'
+const BUSY_PURGE_MESSAGE = '该会话仍被 DSH 占用写句柄（通常是驻留中的会话），暂时无法彻底删除。请先归档该会话，或重启 DSH 后再试。'
 
 function conflictError(message) {
   const error = new Error(message)
@@ -195,6 +195,42 @@ export async function purgeSessionArtifacts(sp, sid, header) {
     error.status = 409
     throw error
   }
+  // DSH 0.4 起提供官方删除预留：进程内 claim + 内核写锁，被驻留 writer 占用
+  // 时直接拒绝，而不是「先 detach 再删文件」——那种顺序一旦删文件失败，会话就
+  // 已经脱离了 SessionStore，驻留 Agent 之后每次追加都会报
+  // cannot append outside a SessionStore（issue #36）。
+  // 删除本身走 rename-to-residue：改名失败时目录原样保留，可重试。
+  const caps = typeof sp.capabilities === 'function'
+    ? (() => { try { return sp.capabilities() || null } catch { return null } })()
+    : null
+  if (caps && caps.delete && typeof sp.reserveDeletion === 'function') {
+    let reservation = null
+    try {
+      reservation = await sp.reserveDeletion(sid)
+    } catch (e) {
+      if (isAlreadyOwned(e)) throw conflictError(BUSY_PURGE_MESSAGE)
+      throw e
+    }
+    try {
+      await reservation.delete()
+    } catch (e) {
+      const error = new Error('删除会话日志失败：' + String((e && e.message) || e))
+      error.status = 500
+      throw error
+    } finally {
+      if (reservation && typeof reservation.release === 'function') await reservation.release().catch(() => {})
+    }
+    if (typeof sp.stat === 'function') {
+      const after = await sp.stat(sid).catch(() => undefined)
+      if (after) {
+        const error = new Error('删除后官方 stat 仍能看到该会话，已中止（目录可能被并发重建）')
+        error.status = 500
+        throw error
+      }
+    }
+    return artifacts
+  }
+
   let writer = null
   try {
     writer = await sp.open(sid, 'write')

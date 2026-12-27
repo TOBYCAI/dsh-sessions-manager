@@ -86,3 +86,46 @@ test('requireCapability returns a stable conflict error', () => {
     return true
   })
 })
+
+// ---- DSH 0.4 归属模型（issue #37）------------------------------------------
+// 0.4 撤掉了 headers / sessionPaths / replaceHeaderIndex，改用
+// resolveBySession + entity.attachSession。能力检测必须认出这一代，否则移动
+// 会被门禁直接关掉——功能没坏，按钮却是灰的。
+
+const v04Workspace = () => ({
+  archiveSession() {},
+  unarchiveSession() {},
+  unpinSession() {},
+  get() {},
+  list() { return [{ attachSession() {}, detachSession() {} }] },
+  resolveBySession() {},
+  archivedSessionIds: [],
+})
+
+test('0.4 workspace shape (resolveBySession, no sessionPaths) keeps move available', () => {
+  const value = detectCapabilities({
+    persistence: { open() {}, root: '/tmp/root' },
+    workspaceRegistry: v04Workspace(),
+  })
+  assert.equal(value.workspaceOwnership, 'id')
+  assert.equal(value.actions.relocateSession.available, true)
+  assert.equal(value.actions.move.available, true)
+})
+
+test('0.3 workspace shape still reports the path-based ownership', () => {
+  const value = detectCapabilities({
+    persistence: { open() {}, root: '/tmp/root' },
+    workspaceRegistry: fullWorkspace(),
+  })
+  assert.equal(value.workspaceOwnership, 'path')
+  assert.equal(value.actions.relocateSession.available, true)
+})
+
+test('workspace without either ownership model keeps move gated', () => {
+  const value = detectCapabilities({
+    persistence: { open() {}, root: '/tmp/root' },
+    workspaceRegistry: { archiveSession() {} },
+  })
+  assert.equal(value.workspaceOwnership, null)
+  assert.equal(value.actions.relocateSession.available, false)
+})

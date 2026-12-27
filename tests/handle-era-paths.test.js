@@ -94,3 +94,60 @@ test('purge refuses an actively-writing session with 409', async () => {
   }
   await assert.rejects(() => purgeSessionArtifacts(sp, 'x', { id: 'x', cwd: '/w' }), (e) => e.status === 409 && e.code === 'DSM_SESSION_BUSY' && /仍被 DSH 占用/.test(e.message))
 })
+
+// ---- DSH 0.4 的官方删除预留（issue #36）------------------------------------
+// 0.4 删掉了 persistence.retirements，detach() 触发的 writer.close 又是异步不
+// 等待的：旧路径「先 detach 再删文件」一旦删失败，会话就已经脱离 SessionStore，
+// 驻留 Agent 之后每次追加都会报 cannot append outside a SessionStore。
+// 新路径改用 reserveDeletion：它自己 claim + 取锁，占用时直接拒绝。
+
+async function reserveFixture(id) {
+  const { mkdtemp, mkdir, writeFile } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const root = await mkdtemp(join(tmpdir(), 'dsm-purge-reserve-'))
+  const dir = join(root, projectKeyFor('/w'), encodeSegmentFor(id))
+  await mkdir(dir, { recursive: true })
+  await writeFile(join(dir, 'session.v2.jsonl.zstd'), Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x00]))
+  return root
+}
+
+test('0.4 reserveDeletion deletes through the reservation, never opening a write handle', async () => {
+  const root = await reserveFixture('r1')
+  let opened = false
+  let deleted = false
+  let released = false
+  const sp = {
+    root,
+    capabilities: () => ({ delete: true }),
+    async reserveDeletion() {
+      return {
+        async delete() { deleted = true },
+        async release() { released = true },
+      }
+    },
+    async open() { opened = true; throw new Error('0.4 不该再开写句柄') },
+    async stat() { return undefined },
+  }
+  const artifacts = await purgeSessionArtifacts(sp, 'r1', { id: 'r1', cwd: '/w' })
+  assert.ok(artifacts, '仍应返回被删除的 artifacts')
+  assert.equal(deleted, true)
+  assert.equal(released, true, '预留必须释放，否则会话会一直被 claim')
+  assert.equal(opened, false)
+})
+
+test('0.4 reserveDeletion ownership conflict maps to 409 DSM_SESSION_BUSY', async () => {
+  const root = await reserveFixture('r2')
+  const sp = {
+    root,
+    capabilities: () => ({ delete: true }),
+    async reserveDeletion() {
+      const e = new Error('already owned')
+      e.name = 'SessionAlreadyOwnedError'
+      throw e
+    },
+  }
+  await assert.rejects(
+    () => purgeSessionArtifacts(sp, 'r2', { id: 'r2', cwd: '/w' }),
+    (e) => e.status === 409 && e.code === 'DSM_SESSION_BUSY',
+  )
+})

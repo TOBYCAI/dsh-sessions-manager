@@ -76,6 +76,8 @@ You can drag any session row directly onto a target workspace header in the side
 - Valid targets highlight on hover; dropping onto the current workspace is blocked, and any failure surfaces clear feedback.
 - Hovering near the top or bottom edge of the sidebar while dragging triggers smooth auto-scrolling (accelerating closer to the edge and stopping at list boundaries), allowing you to reach off-screen workspaces.
 
+> **Starting with DSH `0.4`**: workspace membership is decoupled from cwd, so moving a session only changes its membership (sidebar grouping). The log directory is not relocated and the session's cwd is left untouched — that is the official `attachSession` semantic. On `0.3` and earlier the log is still physically relocated with frame0's cwd rewritten.
+
 ### Subagent/Side Folding & Fork Lineage
 
 DSH's native sidebar hides subagent and side-conversation rows by design. Using official header metadata (`origin: 'subagent' | 'side'`, `parentSession`, `delegationDepth`), the plugin surfaces this hierarchy in place:
@@ -235,7 +237,7 @@ Because newly created sessions always write header and lifecycle metadata frames
 
 ## Compatibility
 
-Supports **DSH `0.2.0` and later** (verified through `0.3.0-rc.5`), with client bundles compatible with both React 18 and React 19 runtimes, on both DSH Desktop and `dsh web` across macOS, Windows, and Linux.
+Supports **DSH `0.2.0` and later** (verified through `0.4.0-rc.1`), with client bundles compatible with both React 18 and React 19 runtimes, on both DSH Desktop and `dsh web` across macOS, Windows, and Linux.
 
 | Runtime | Support Level | Notes |
 |---|---|---|

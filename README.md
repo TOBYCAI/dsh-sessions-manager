@@ -76,6 +76,8 @@ dsh plugin --profile desktop remove dsh-sessions-manager
 - 拖入有效目标工作区时高亮提示，拖回原工作区会自动拦截，操作失败时给出明确反馈。
 - 拖拽靠近侧边栏列表上下边缘时自动触发滚动（越靠近边缘速度越快，到达首尾自动停止），方便将当前视口外的工作区作为目标。
 
+> **DSH `0.4` 起**：工作区归属与 cwd 已经解耦，移动只改变会话归属（侧边栏分组），不再搬动日志目录，也不改写会话的 cwd —— 这是官方 `attachSession` 的语义。`0.3` 及更早版本仍会物理迁移日志并改写 frame0 的 cwd。
+
 ### 子代理/旁支折叠与分支标记
 
 DSH 原生侧边栏默认不展示子代理与旁支行。插件基于官方头部字段（`origin: 'subagent' | 'side'`、`parentSession`、`delegationDepth`）识别血缘关系：
@@ -235,7 +237,7 @@ DSH 为每个会话日志加了单写者锁：只要会话在界面中被打开�
 
 ## 兼容性
 
-支持 **DSH `0.2.0` 及以上版本**（已核验覆盖至 `0.3.0-rc.5`），客户端同时兼容 React 18 与 React 19 运行时，兼容 DSH Desktop 与 `dsh web`，支持 macOS、Windows 与 Linux。
+支持 **DSH `0.2.0` 及以上版本**（已核验覆盖至 `0.4.0-rc.1`），客户端同时兼容 React 18 与 React 19 运行时，兼容 DSH Desktop 与 `dsh web`，支持 macOS、Windows 与 Linux。
 
 | Runtime 版本 | 适配状态 | 说明 |
 |---|---|---|

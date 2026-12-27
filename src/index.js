@@ -597,6 +597,14 @@ export function apply(ctx) {
   // Restore (unarchive) one session; throws on failure.
   async function restoreOne(sid) {
     requireSessionId(sid)
+    // 0.4 走官方 unarchiveSession：它会发出 workspace/session-unarchiving，
+    // dsh-experimental-worktree 之类的订阅方才能停下进行中的清理。直接改写
+    // archivedSessionIds 既绕过官方写队列，也漏掉这个事件（issue #36）。
+    if (capabilities.workspaceOwnership === 'id') {
+      const wasArchived = Array.isArray(w.archivedSessionIds) && w.archivedSessionIds.includes(sid)
+      await w.unarchiveSession(sid)
+      return { ok: true, restored: wasArchived }
+    }
     return mutateArchived((list) => list.includes(sid)
       ? { next: list.filter((x) => x !== sid), value: { ok: true, restored: true } }
       : { next: null, value: { ok: true, restored: false } })
@@ -737,7 +745,9 @@ export function apply(ctx) {
       error.status = 404
       throw error
     }
-    const archived = await mutateArchived((list) => ({ next: null, value: list.includes(sid) })).catch(() => false)
+    const archived = capabilities.workspaceOwnership === 'id'
+      ? !!(Array.isArray(w.archivedSessionIds) && w.archivedSessionIds.includes(sid))
+      : await mutateArchived((list) => ({ next: null, value: list.includes(sid) })).catch(() => false)
     // 删除时同步原生归档（issue #27）。
     //
     // 回收站会话的日志留在原工作区，DSH 的原生账本（sessionCount / 水位线 /
@@ -748,7 +758,14 @@ export function apply(ctx) {
     // `wasArchived` 仍然记录「删除前」的真实状态，恢复时按它对称处理
     // （见 restoreFromTrash 的 `entry.wasArchived === false` 分支）。
     if (!archived) {
-      try { await archiveOne(sid) } catch (e) { /* 原生归档失败不阻塞删除：DOM shim 仍兜底 */ }
+      if (capabilities.workspaceOwnership === 'id') {
+        // 0.4 起不再吞异常：归档失败通常意味着会话还有跑着的任务，而
+        // stopActivity 会让官方先写归档再请求停止。吞掉它，条目虽然进了
+        // 回收站，会话却仍可能被调度器继续唤醒（issue #36 现象 2）。
+        await archiveOne(sid, { stopActivity: true })
+      } else {
+        try { await archiveOne(sid) } catch (e) { /* 原生归档失败不阻塞删除：DOM shim 仍兜底 */ }
+      }
     }
     await mutateTrash((store) => {
       const entry = {
@@ -1043,23 +1060,39 @@ export function apply(ctx) {
       // its file is unlinked. Flush once, then use SessionStore's entered-record
       // detach capability so DSH emits host/session-removed and the client list
       // drops the row instead of resurrecting it from live memory.
-      try {
-        const sessions = ctx.get('sessions')
-        const liveSession = sessions && sessions.get && sessions.get(sid)
-        if (liveSession && typeof sessions.flush === 'function') await sessions.flush(liveSession)
-        const entered = sessions && sessions.store && sessions.store.get && sessions.store.get(sid)
-        if (liveSession && (!entered || typeof entered.detach !== 'function')) throw new Error('宿主未提供 live Session detach 能力')
-        if (entered && typeof entered.detach === 'function') entered.detach()
-        // session/disposed starts an asynchronous persistence retirement. Wait
-        // for it before unlinking, otherwise its final drain can race the file
-        // deletion and briefly (or permanently) republish an orphan that the
-        // official sidebar groups under “未分组”.
-        const retirement = sp && sp.retirements && sp.retirements.get && sp.retirements.get(sid)
-        if (retirement && typeof retirement.then === 'function') await retirement
-      } catch (e) {
-        const error = new Error('无法从宿主内存移除会话，已停止永久删除：' + String((e && e.message) || e))
-        error.status = 409
-        throw error
+      // DSH 0.4 起，会话有没有运行中的任务决定了写句柄是否被驻留 Agent 持有，
+      // 而 `persistence.retirements` 已经删掉。此时正确的做法是：先归档并请求
+      // 停止任务（archiveSession 的 stopActivity），再交给 reserveDeletion 持锁
+      // 删除——被占用时它会安全拒绝，而不是像旧路径那样先 detach 再删文件，
+      // 删失败就把会话从 SessionStore 里弄丢（issue #36）。
+      const hasDeletionReservation = !!(sp && typeof sp.reserveDeletion === 'function')
+      if (hasDeletionReservation) {
+        try {
+          if (w && Array.isArray(w.archivedSessionIds) && !w.archivedSessionIds.includes(sid)) {
+            await w.archiveSession(sid, { stopActivity: true })
+          }
+        } catch (e) {
+          // 归档失败不阻塞删除：真正兜底的是 reserveDeletion 的占用检测。
+        }
+      } else {
+        try {
+          const sessions = ctx.get('sessions')
+          const liveSession = sessions && sessions.get && sessions.get(sid)
+          if (liveSession && typeof sessions.flush === 'function') await sessions.flush(liveSession)
+          const entered = sessions && sessions.store && sessions.store.get && sessions.store.get(sid)
+          if (liveSession && (!entered || typeof entered.detach !== 'function')) throw new Error('宿主未提供 live Session detach 能力')
+          if (entered && typeof entered.detach === 'function') entered.detach()
+          // session/disposed starts an asynchronous persistence retirement. Wait
+          // for it before unlinking, otherwise its final drain can race the file
+          // deletion and briefly (or permanently) republish an orphan that the
+          // official sidebar groups under “未分组”.
+          const retirement = sp && sp.retirements && sp.retirements.get && sp.retirements.get(sid)
+          if (retirement && typeof retirement.then === 'function') await retirement
+        } catch (e) {
+          const error = new Error('无法从宿主内存移除会话，已停止永久删除：' + String((e && e.message) || e))
+          error.status = 409
+          throw error
+        }
       }
       if (target && persistence.kind === 'session-handle' && locatedHeader) {
         // handle 时代：写所有权探测（活跃写者 409）→ 整目录删除 → 官方 stat 复核。
@@ -1103,13 +1136,20 @@ export function apply(ctx) {
         }
       }
       try { for (const ent of w.list()) { if (ent.sessionIds.includes(sid)) { try { await ent.detachSession(sid) } catch (e) {} } } } catch (e) {}
-      try { if (w.sessionPaths && w.sessionPaths.delete) w.sessionPaths.delete(sid) } catch (e) {}
-      try { if (w.headers && w.headers.delete) w.headers.delete(sid) } catch (e) {}
-      await restoreOne(sid)
-      // Rebuild from the post-unlink disk baseline before reporting success.
-      // Merely deleting the two Maps above does not notify/rebuild Workspace
-      // entities, leaving the client with an orphaned “未分组” snapshot.
-      try { await reindexRegistry() } catch (e) { /* tombstone still prevents resurrection */ }
+      if (hasDeletionReservation) {
+        // 0.4：sessionPaths / headers 已不是公开字段，注册表会在会话消失后
+        // 自行收敛；这里只需把归档与置顶这两处残留状态清掉。
+        try { await w.unarchiveSession(sid) } catch (e) {}
+        try { await w.unpinSession(sid) } catch (e) {}
+      } else {
+        try { if (w.sessionPaths && w.sessionPaths.delete) w.sessionPaths.delete(sid) } catch (e) {}
+        try { if (w.headers && w.headers.delete) w.headers.delete(sid) } catch (e) {}
+        await restoreOne(sid)
+        // Rebuild from the post-unlink disk baseline before reporting success.
+        // Merely deleting the two Maps above does not notify/rebuild Workspace
+        // entities, leaving the client with an orphaned “未分组” snapshot.
+        try { await reindexRegistry() } catch (e) { /* tombstone still prevents resurrection */ }
+      }
       store.items = store.items.filter((t) => String(t.sessionId) !== sid)
       purged = true
     })
@@ -1201,7 +1241,14 @@ export function apply(ctx) {
   // zstd artifact encoding) with a backup + rollback so a failure never leaves
   // the session half-moved.
 
-  async function moveTargetWorkspace(rawPath) {
+  async function moveTargetWorkspace(rawPath, targetWorkspaceId) {
+    // 0.4 允许多个工作区共用同一个主目录，按路径反查会挑错目标，所以新前端
+    // 直接传 workspace id；只有「移动到新建目录」才还需要路径。
+    if (targetWorkspaceId) {
+      const entity = typeof w.get === 'function' ? w.get(targetWorkspaceId) : undefined
+      if (!entity) { const error = new Error('目标工作区不存在'); error.status = 404; throw error }
+      return { canonical: null, entity }
+    }
     if (typeof rawPath !== 'string' || !rawPath.trim()) throw new Error('缺少目标工作区路径')
     let p = String(rawPath).trim()
     if (p.startsWith('~/')) p = join(homedir(), p.slice(2))
@@ -1215,7 +1262,7 @@ export function apply(ctx) {
     return { canonical, entity: await w.create(canonical, basename(canonical) || 'workspace') }
   }
 
-  async function moveOne(sid, targetPath) {
+  async function moveOne(sid, targetPath, targetWorkspaceId) {
     requireCapability(capabilities, 'move')
     // Only block the *active* conversation. ctx.sessions keeps instantiated
     // sessions alive after you switch away, so the old check (sessions.get(sid))
@@ -1230,6 +1277,27 @@ export function apply(ctx) {
       error.status = 409
       error.code = 'DSM_SESSION_BUSY'
       throw error
+    }
+
+    // DSH 0.4：工作区归属与 cwd 已经解耦——attachSession 不校验 cwd，也不
+    // 需要把日志目录搬到目标工作区。这里只转移归属，省掉「搬文件 + 改 frame0
+    // + 重建索引」那条容易在锁与世代上出错的链路（issue #37）。
+    if (capabilities.workspaceOwnership === 'id') {
+      const target = await moveTargetWorkspace(null, targetWorkspaceId)
+      const owner = typeof w.resolveBySession === 'function' ? w.resolveBySession(sid) : undefined
+      if (owner && owner.id === target.entity.id) {
+        return { ok: true, already: true, workspaceId: target.entity.id, workspaceTitle: target.entity.title }
+      }
+      if (owner) await owner.detachSession(sid)
+      try {
+        await target.entity.attachSession(sid)
+      } catch (e) {
+        // attachSession 会拒绝「已被别的工作区占用」；失败时把归属还原，
+        // 不让会话落在无人认领的中间态。
+        if (owner) { try { await owner.attachSession(sid) } catch (e2) { /* 还原失败时保留原错误 */ } }
+        throw e
+      }
+      return { ok: true, moved: true, workspaceId: target.entity.id, workspaceTitle: target.entity.title }
     }
     // 权威写所有权探测（内核 flock，见 @deepseek-ai/dsh-session-persistence-jsonl
     // 的 lease.ts）：能 open(id,'write') 就证明没有任何其他句柄持有它。
@@ -1497,12 +1565,12 @@ export function apply(ctx) {
   }
 
   // 移动入口：占用 → 排队；其它错误照旧抛出。返回成功结果或排队结果。
-  async function moveOrQueue(sid, targetPath) {
+  async function moveOrQueue(sid, targetPath, targetWorkspaceId) {
     try {
-      return await moveOne(sid, targetPath)
+      return await moveOne(sid, targetPath, targetWorkspaceId)
     } catch (e) {
       if (!isBusyError(e)) throw e
-      await pendingMoves.queue(sid, targetPath)
+      await pendingMoves.queue(sid, targetPath, targetWorkspaceId)
       return { ok: true, moved: false, queued: true, notes: [QUEUE_NOTE] }
     }
   }
@@ -1522,7 +1590,7 @@ export function apply(ctx) {
       const items = await pendingMoves.list()
       for (const item of items) {
         try {
-          await moveOne(item.sessionId, item.targetPath)
+          await moveOne(item.sessionId, item.targetPath, item.targetWorkspaceId)
           await pendingMoves.remove([item.sessionId])
           metaCache.invalidate(item.sessionId)
           moved++
@@ -1620,8 +1688,15 @@ export function apply(ctx) {
   // Archive (hide) one session: adds its id to the durable archive set so it
   // is dropped out of the sidebar. DSH requires the session to exist (live or
   // persisted) — a genuine miss surfaces as an error.
-  async function archiveOne(sid) {
+  async function archiveOne(sid, options) {
     requireSessionId(sid)
+    if (capabilities.workspaceOwnership === 'id') {
+      const already = Array.isArray(w.archivedSessionIds) && w.archivedSessionIds.includes(sid)
+      // stopActivity 让官方先落归档、再请求停止运行中的任务；归档本身不会被
+      // 「任务还在跑」挡住（0.3 的接口没有这个语义，所以只在 0.4 走这条）。
+      await w.archiveSession(sid, options || {})
+      return { ok: true, archived: !already }
+    }
     return mutateArchived(async (list) => {
       if (list.includes(sid)) return { next: null, value: { ok: true, archived: false } }
       await w.archiveSession(sid)
@@ -3061,9 +3136,10 @@ export function apply(ctx) {
           const body = await readJsonBody(req)
           const sid = body && typeof body.sessionId === 'string' ? body.sessionId : null
           const target = body && typeof body.targetPath === 'string' ? body.targetPath : null
+          const targetWorkspaceId = body && typeof body.targetWorkspaceId === 'string' ? body.targetWorkspaceId : null
           if (!sid) return json(res, { ok: false, error: 'missing sessionId' }, 400)
-          if (!target) return json(res, { ok: false, error: 'missing targetPath' }, 400)
-          const moved = await moveOrQueue(sid, target)
+          if (!target && !targetWorkspaceId) return json(res, { ok: false, error: 'missing targetPath' }, 400)
+          const moved = await moveOrQueue(sid, target, targetWorkspaceId)
           if (moved.queued) return json(res, { sessionId: sid, ...moved })
           // 移动会改写日志 frame0 的 cwd：元数据（cwd）已变，主动丢弃缓存条目，
           // 不等 mtime 指纹自然失效（Windows 上 mtime 精度较粗，指纹可能不变）。
@@ -3073,7 +3149,11 @@ export function apply(ctx) {
           // Do this before replying: drag/drop and menu clients treat a 2xx
           // response as the commit point and must never announce success while
           // the sidebar still holds the old workspace index.
-          try { await reindexRegistry() } catch (e) { /* best-effort */ }
+          // 0.4 的归属写库后侧栏会自动刷新，没有可重建的 sessionPaths 索引；
+          // 0.3 仍要重建一次，否则界面要等到下次启动才换分组。
+          if (capabilities.workspaceOwnership === 'path') {
+            try { await reindexRegistry() } catch (e) { /* best-effort */ }
+          }
           json(res, { sessionId: sid, ...moved })
         } catch (e) {
           json(res, { ok: false, code: e && e.code, error: String((e && e.message) || e) }, errorStatus(e))
@@ -3094,14 +3174,15 @@ export function apply(ctx) {
             ? [...new Set(body.sessionIds.filter((x) => typeof x === 'string' && x))]
             : []
           const target = body && typeof body.targetPath === 'string' ? body.targetPath : null
+          const targetWorkspaceId = body && typeof body.targetWorkspaceId === 'string' ? body.targetWorkspaceId : null
           if (!ids.length) return json(res, { ok: false, error: 'missing sessionIds' }, 400)
-          if (!target) return json(res, { ok: false, error: 'missing targetPath' }, 400)
+          if (!target && !targetWorkspaceId) return json(res, { ok: false, error: 'missing targetPath' }, 400)
           let moved = 0
           const failed = []
           const queued = []
           for (const sid of ids) {
             try {
-              const r = await moveOrQueue(sid, target)
+              const r = await moveOrQueue(sid, target, targetWorkspaceId)
               if (r && r.queued) { queued.push(sid); continue }
               // frame0 的 cwd 被改写：与单移动同理由，主动丢缓存不等指纹失效。
               metaCache.invalidate(sid)
@@ -3111,7 +3192,9 @@ export function apply(ctx) {
               failed.push(err)
             }
           }
-          try { await reindexRegistry() } catch (e) { /* best-effort */ }
+          if (capabilities.workspaceOwnership === 'path') {
+            try { await reindexRegistry() } catch (e) { /* best-effort */ }
+          }
           json(res, {
             moved,
             failed,
