@@ -116,7 +116,7 @@ async function removeSourceDir(sessionDir) {
 // 的公共 API（无 unloadSession / closeSession / evict），因此插件不能替用户解锁，
 // 只能如实说明可操作的自救路径，并靠「重试」让用户切走会话后原地再试一次。
 const BUSY_MOVE_MESSAGE = '该会话仍被 DSH 占用写句柄，暂时无法移动。切走该会话或重启 DSH 后再试。'
-const BUSY_PURGE_MESSAGE = '该会话仍被 DSH 占用写句柄（通常是驻留中的会话），暂时无法彻底删除。请先归档该会话，或重启 DSH 后再试。'
+const BUSY_PURGE_MESSAGE = '该会话仍被 DSH 占用写句柄（通常是本进程内打开过的会话），暂时无法彻底删除。已尝试释放它的驻留 Agent；若仍失败，请重启 DSH 后再试。'
 
 function conflictError(message) {
   const error = new Error(message)

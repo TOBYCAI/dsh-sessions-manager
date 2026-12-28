@@ -18,6 +18,7 @@ import { createTagIndex } from './tag-index.js'
 import { createSavedFilters } from './saved-filters.js'
 import { createPendingMoveStore } from './pending-moves.js'
 import { createMoveNoticeStore } from './move-notices.js'
+import { releaseResidentAgent } from './compat/resident-agent.js'
 import { sweepStaleStateTemps } from './state-temp-sweep.js'
 import { aggregateStorage } from './storage-stats.js'
 import { createAutoArchiveStore, pickInactiveCandidates } from './auto-archive.js'
@@ -881,7 +882,7 @@ export function apply(ctx) {
         results.push({ sessionId: kid, ok: true, ...(await op(kid)) })
         metaCache.invalidate(kid)
       } catch (e) {
-        results.push({ sessionId: kid, ok: false, error: String((e && e.message) || e) })
+        results.push({ sessionId: kid, ok: false, code: e && e.code, error: String((e && e.message) || e) })
       }
     }
     return results
@@ -1097,12 +1098,36 @@ export function apply(ctx) {
       // 删失败就把会话从 SessionStore 里弄丢（issue #36）。
       const hasDeletionReservation = !!(sp && typeof sp.reserveDeletion === 'function')
       if (hasDeletionReservation) {
-        try {
-          if (w && Array.isArray(w.archivedSessionIds) && !w.archivedSessionIds.includes(sid)) {
+        let archiveError = null
+        if (w && Array.isArray(w.archivedSessionIds) && !w.archivedSessionIds.includes(sid)) {
+          try {
             await w.archiveSession(sid, { stopActivity: true })
+          } catch (e) {
+            // 归档失败通常是写句柄被占的前兆。先释放驻留 Agent 再试一次，
+            // 还失败就如实报 409，不再像 3.10.0 那样静默吞掉。
+            archiveError = e
+            try { await releaseResidentAgent(ctx, sid) } catch (ignored) {}
+            try {
+              await w.archiveSession(sid, { stopActivity: true })
+              archiveError = null
+            } catch (retryError) { archiveError = retryError }
           }
+        }
+        // 本进程内打开过的会话即使已归档，Agent 仍在注册表里握着写句柄，
+        // reserveDeletion 会直接 409（PR #38）。删前统一释放一次。
+        try {
+          await releaseResidentAgent(ctx, sid)
         } catch (e) {
-          // 归档失败不阻塞删除：真正兜底的是 reserveDeletion 的占用检测。
+          const error = new Error('无法释放驻留会话的写句柄，已停止永久删除：' + String((e && e.message) || e))
+          error.status = 409
+          error.code = 'DSM_SESSION_BUSY'
+          throw error
+        }
+        if (archiveError) {
+          const error = new Error('无法归档该会话，已停止永久删除：' + String((archiveError && archiveError.message) || archiveError))
+          error.status = 409
+          error.code = 'DSM_SESSION_BUSY'
+          throw error
         }
       } else {
         try {
@@ -1725,6 +1750,9 @@ export function apply(ctx) {
       // stopActivity 让官方先落归档、再请求停止运行中的任务；归档本身不会被
       // 「任务还在跑」挡住（0.3 的接口没有这个语义，所以只在 0.4 走这条）。
       await w.archiveSession(sid, options || {})
+      // archiveSession 只 cancel 回合，不销毁 Agent，写句柄还在（PR #38）。
+      // 进回收站的会话应当彻底停止，这里补一次释放；失败不影响归档结果。
+      try { await releaseResidentAgent(ctx, sid) } catch (e) { /* 释放失败留给彻底删除时再试 */ }
       return { ok: true, archived: !already }
     }
     return mutateArchived(async (list) => {
@@ -2704,7 +2732,14 @@ export function apply(ctx) {
             try { await emptyIndex.remove([kid]) } catch (e) {}
             return r
           })
-          json(res, { ...out, cascaded: cascaded.filter((r) => r.ok).length })
+          const cascadedFailed = cascaded
+            .filter((r) => !r.ok)
+            .map((r) => ({ sessionId: r.sessionId, code: r.code, error: r.error }))
+          json(res, {
+            ...out,
+            cascaded: cascaded.filter((r) => r.ok).length,
+            ...(cascadedFailed.length ? { cascadedFailed } : {}),
+          })
         } catch (e) {
           json(res, { ok: false, code: e && e.code, error: String((e && e.message) || e) }, errorStatus(e))
         }
@@ -2761,7 +2796,7 @@ export function apply(ctx) {
                 try { await emptyIndex.remove([kid]) } catch (e) {}
                 return r
               })
-            } catch (e) { results.push({ sessionId: sid, ok: false, error: String((e && e.message) || e) }) }
+            } catch (e) { results.push({ sessionId: sid, ok: false, code: e && e.code, error: String((e && e.message) || e) }) }
           }
           json(res, { ok: true, purged: results.filter((r) => r.ok).length, results })
         } catch (e) {

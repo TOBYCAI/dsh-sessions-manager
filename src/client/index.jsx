@@ -1730,14 +1730,17 @@ function SessionPanel({ workspacesSvc }) {
           setError(`${msg}。这条记录可在校验后用「仅移除记录」清理，不会删除任何文件。`)
           return
         }
+        // 写句柄仍被占用时，服务端已经尝试释放驻留 Agent；还失败就允许原样
+        // 重试本条——3.10.0 之前这里只 setError，重试按钮拿到空 retry 只会刷新
+        // 列表，点了等于没点（PR #38）。
+        setRetry(e && e.code === BUSY_CODE ? { run: () => purgeTrash(sid) } : null)
         setError(msg)
       })
   }
-  const purgeAllTrash = () => {
-    if (trashBusy || !trash.length) return
-    setTrashBusy('__all')
-    const all = trash.map((t) => t.sessionId)
-    postJSON('/archived-sessions/trash/purge-many', { sessionIds: all })
+  const purgeTrashIds = (ids, label) => {
+    if (trashBusy || !ids.length) return
+    setTrashBusy(label)
+    postJSON('/archived-sessions/trash/purge-many', { sessionIds: ids })
       .then((result) => {
         setTrashBusy(null)
         const rows = result.results || []
@@ -1748,10 +1751,17 @@ function SessionPanel({ workspacesSvc }) {
         loadTrash()
         if (failed.length) {
           const first = failed[0]
+          // 只有「写句柄被占用」还有重试意义；日志缺失那类要走「仅移除记录」。
+          const busyIds = failed.filter((item) => item.code === BUSY_CODE).map((item) => item.sessionId)
+          setRetry(busyIds.length ? { run: () => purgeTrashIds(busyIds, '__retry') } : null)
           setError(`清理完成 ${succeeded.length} 条，失败 ${failed.length} 条：${first.error || first.sessionId}`)
         } else showToast('已清空回收站')
       })
       .catch((e) => { setTrashBusy(null); setError(String((e && e.message) || e)) })
+  }
+  const purgeAllTrash = () => {
+    if (trashBusy || !trash.length) return
+    purgeTrashIds(trash.map((t) => t.sessionId), '__all')
   }
 
   const doMove = (it) => {

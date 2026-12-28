@@ -23,6 +23,7 @@ const REGISTRY = 'https://registry.npmjs.org'
 
 // monorepo source path prefix -> npm package that publishes it
 const PKG_MAP = [
+  ['packages/core/agent-loop/', '@deepseek-ai/dsh-agent-loop'],
   ['packages/session/session-persistence-jsonl/', '@deepseek-ai/dsh-session-persistence-jsonl'],
   ['packages/session/session-persistence/', '@deepseek-ai/dsh-session-persistence'],
   ['packages/workspace/workspace/', '@deepseek-ai/dsh-workspace'],
@@ -84,6 +85,10 @@ const FACTS = [
   ['replaceHeaderIndex is no longer async on 0.4', 'packages/workspace/workspace/src/index.ts', /private replaceHeaderIndex\(headers: readonly SessionHeader\[\]\): void/, { since: '0.4.0' }],
   ['SessionPersistence.capabilities() (0.4 delete gate)', 'packages/session/session-persistence/src/index.ts', /capabilities\(\): SessionPersistenceCapabilities/, { since: '0.4.0' }],
   ['JsonlSessionPersistence.reserveDeletion (0.4 delete reservation)', 'packages/session/session-persistence-jsonl/src/index.ts', /reserveDeletion\(id: SessionId, options\?: SessionPersistenceReserveDeletionOptions\): Promise<SessionDeletionReservation>/, { since: '0.4.0' }],
+  // 释放驻留会话写句柄要靠 agent-loop 的 effect 收尾（PR #38）：label 一旦改名，
+  // 插件就定位不到 disposer，只能降级成 409。上游改动必须先在 CI 暴露。
+  ['agent-loop registers a per-session lifecycle effect', 'packages/core/agent-loop/src/index.ts', /`agentLoop\.lifecycle\(\$\{id\}\)`/, { since: '0.4.0' }],
+  ['agent-loop teardown closes the session writer', 'packages/core/agent-loop/src/index.ts', /await data\.close\(\)/, { since: '0.4.0' }],
 ]
 
 // 只比 major.minor.patch；0.4.0-rc.1 视作 0.4.0。
