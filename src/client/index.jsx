@@ -11,7 +11,7 @@
  */
 
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { aliveSessionCount, applyTagFilter, canDropOnWorkspace, cascadeNoun, collapsedVisibleTotal, countRenderedVisible, deriveKidsByParent, deriveKidsKindByParent, dragAutoScrollStep, effectiveTitleOf, filterShapeFromSaved, filterSnapshotOf, foldBranches, foldOrphanSubagents, foldSubagents, isBoundChildInfo, kidsBadgeA11y, kidsKindOf, matchWorkspaceFilter, MENU_ICON_KEYS, noticeToastPlan, openSubagentToast, overflowPlan, overlayStarred, PANEL_RENDER_STEP, pathTail, rangeSelectIds, STAR_PATH, remainingRows, sessionForNodes, shortId, shouldHideEmptyGroup, sidebarWatchNeedsRebind, STAR_ICON_KEYS, starMenuIconKey, starMenuLabel, starredOf, subRowLabel, subRowStaggerMs, subTreeHasColdTitle, subTreeWarming, tagDeleteConfirm, titleBackfillDecision, toastDurationFor, unreadMenuIconKey, visibleSlice, workspaceForNodes, WS_GONE, WS_UNGROUPED } from './logic.js'
+import { aliveSessionCount, applyTagFilter, canDropOnWorkspace, cascadeNoun, collapsedVisibleTotal, countRenderedVisible, deriveKidsByParent, deriveKidsKindByParent, dragAutoScrollStep, effectiveTitleOf, filterShapeFromSaved, filterSnapshotOf, foldBranches, foldOrphanSubagents, foldSubagents, isBoundChildInfo, kidsBadgeA11y, kidsKindOf, matchWorkspaceFilter, MENU_ICON_KEYS, noticeToastPlan, openSubagentToast, overflowPlan, overlayStarred, PANEL_RENDER_STEP, pathTail, rangeSelectIds, STAR_PATH, remainingRows, sessionForNodes, shortId, shouldHideEmptyGroup, shouldRefreshSessionForDrag, sidebarWatchNeedsRebind, STAR_ICON_KEYS, starMenuIconKey, starMenuLabel, starredOf, subRowLabel, subRowStaggerMs, subTreeHasColdTitle, subTreeWarming, tagDeleteConfirm, titleBackfillDecision, toastDurationFor, unreadMenuIconKey, visibleSlice, workspaceForNodes, WS_GONE, WS_UNGROUPED } from './logic.js'
 
 export const inject = ['slots']
 
@@ -4996,7 +4996,8 @@ function installSidebarWorkspaceDrag() {
   on('pointerdown', (event) => {
     if (moving) return
     const row = eventRow(event)
-    if (!row || sessionForRow(row)) return
+    const item = row && sessionForRow(row)
+    if (!shouldRefreshSessionForDrag(item, sessions)) return
     maybeRefresh()
   }, true)
 

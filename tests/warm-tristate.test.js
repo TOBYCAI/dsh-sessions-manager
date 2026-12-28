@@ -323,6 +323,30 @@ test('refine never decodes on the request path; the background queue converges a
   } finally { await cleanup(b) }
 })
 
+test('legacy sz cache revalidates only empty verdicts after the integrity upgrade', async () => {
+  const b = await boot({ era: 'handle', ids: ['legacy-empty', 'legacy-nonempty'], handleSize: 100 })
+  try {
+    await writeFile(join(b.trashDir, 'empty-scan.json'), JSON.stringify({
+      schemaVersion: 1,
+      entries: {
+        'legacy-empty': { empty: 1, fingerprint: 'sz:100', updatedAt: Date.now() },
+        'legacy-nonempty': { empty: 0, fingerprint: 'sz:100', updatedAt: Date.now() },
+      },
+    }))
+    const first = await b.call('/archived-sessions/sidebar-state', {})
+    assert.equal(first.body.refinePending, true, '旧空白结论必须重验')
+    await waitFor(async () => {
+      const r = await b.call('/archived-sessions/sidebar-state', {})
+      return r.body.refinePending ? null : r
+    }, 'legacy empty refinement did not settle')
+    assert.deepEqual(b.opens, ['legacy-empty'])
+    assert(!b.opens.includes('legacy-nonempty'), '旧非空结论继续零解码复用')
+    const stored = JSON.parse(await readFile(join(b.trashDir, 'empty-scan.json'), 'utf8'))
+    assert.equal(stored.entries['legacy-empty'].fingerprint, 'jsonl1:100')
+    assert.equal(stored.entries['legacy-nonempty'].fingerprint, 'sz:100')
+  } finally { await cleanup(b) }
+})
+
 // —— 单元：normalizeEntry 的 resolved 规则 —————————————————————————————————
 
 test('normalizeEntry: null titles require the resolved flag; real titles survive without it', async () => {

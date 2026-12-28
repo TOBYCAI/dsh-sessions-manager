@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { aliveSessionCount, applyTagFilter, ascBranchTime, authoritativeTitleForFirstPaint, branchTimeKey, canDropOnWorkspace, collapsedVisibleTotal, countRenderedVisible, dragAutoScrollStep, effectiveTitleOf, filterShapeFromSaved, filterSnapshotOf, cascadeNoun, foldBranches, foldOrphanSubagents, foldSubagents, isBoundChildInfo, kidsKindOf, matchWorkspaceFilter, moveNoticeText, noticeToastPlan, openSubagentToast, overflowPlan, pathTail, remainingRows, sessionForNodes, shortId, shouldHideEmptyGroup, PANEL_RENDER_STEP, rangeSelectIds, STAR_ICON_KEYS, starMenuIconKey, MENU_ICON_KEYS, unreadMenuIconKey, visibleSlice, overlayStarred, starMenuLabel, starredOf, tagDeleteConfirm, titleBackfillDecision, TOAST_MAX_MS, TOAST_MIN_MS, toastDurationFor, workspaceForNodes, WS_GONE, WS_UNGROUPED } from '../src/client/logic.js'
+import { aliveSessionCount, applyTagFilter, ascBranchTime, authoritativeTitleForFirstPaint, branchTimeKey, canDropOnWorkspace, collapsedVisibleTotal, countRenderedVisible, dragAutoScrollStep, effectiveTitleOf, filterShapeFromSaved, filterSnapshotOf, cascadeNoun, foldBranches, foldOrphanSubagents, foldSubagents, isBoundChildInfo, kidsKindOf, matchWorkspaceFilter, moveNoticeText, noticeToastPlan, openSubagentToast, overflowPlan, pathTail, remainingRows, sessionForNodes, shortId, shouldHideEmptyGroup, shouldRefreshSessionForDrag, PANEL_RENDER_STEP, rangeSelectIds, STAR_ICON_KEYS, starMenuIconKey, MENU_ICON_KEYS, unreadMenuIconKey, visibleSlice, overlayStarred, starMenuLabel, starredOf, tagDeleteConfirm, titleBackfillDecision, TOAST_MAX_MS, TOAST_MIN_MS, toastDurationFor, workspaceForNodes, WS_GONE, WS_UNGROUPED } from '../src/client/logic.js'
 
 test('authoritative title only corrects the first cold paint', () => {
   assert.equal(authoritativeTitleForFirstPaint({ firstPaint: true, rendered: '旧 header', authoritative: '最新标题' }), '最新标题')
@@ -43,6 +43,14 @@ test('falls back to the live row heuristic before sidebar-state sync', () => {
 test('never mistakes a workspace group for a session', () => {
   const group = { workspaceId: 'ws1', id: 'ws1', cwd: '/w1', label: 'W1' }
   assert.equal(sessionForNodes([group], new Map()), null)
+})
+
+test('drag pointerdown refreshes only a session missing from the authority map', () => {
+  const known = new Map([['s1', { sessionId: 's1' }]])
+  assert.equal(shouldRefreshSessionForDrag(null, known), false, '工作区标题不拉全表')
+  assert.equal(shouldRefreshSessionForDrag({ sessionId: 's1' }, known), false, '已知会话不重复拉取')
+  assert.equal(shouldRefreshSessionForDrag({ sessionId: 's-new' }, known), true, '新会话即时补齐元数据')
+  assert.equal(shouldRefreshSessionForDrag({ sessionId: 42 }, new Map([['42', {}]])), false)
 })
 
 test('identifies a workspace header as the drop target', () => {

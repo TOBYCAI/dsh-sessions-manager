@@ -209,7 +209,14 @@ export function createShadowProbe(options = {}) {
         const value = result.value || {}
         const session = value.session || {}
         if (session.id == null || String(session.id) !== sessionId) continue
-        return { status: 'ok', title: value.title === undefined ? null : value.title }
+        // 0.4 的 readTitleSnapshots 返回不可变标题快照对象
+        // { title, messageSeqs, source, eventSeq, updatedAt }；旧形态直接给字符串。
+        // 诊断层必须取快照里的文本，否则会把权威标题误判成 null（both-null/fast-only）。
+        const snapshot = value.title
+        const title = typeof snapshot === 'string'
+          ? snapshot
+          : (snapshot && typeof snapshot.title === 'string' ? snapshot.title : null)
+        return { status: 'ok', title }
       }
       return { status: 'skip' }
     } finally {

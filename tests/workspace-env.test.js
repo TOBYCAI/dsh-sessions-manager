@@ -27,6 +27,15 @@ const WORKSPACES = {
 }
 const OWNERSHIP = { 's-owned': 'ws-a', 's-other': 'ws-b' } // s-orphan 刻意无归属
 
+function attachWorkspaceMethods(workspace, directory) {
+  workspace.directory = directory
+  workspace.attachSession = async (sid) => { OWNERSHIP[sid] = workspace.id }
+  workspace.detachSession = async (sid) => {
+    if (OWNERSHIP[sid] === workspace.id) delete OWNERSHIP[sid]
+  }
+  return workspace
+}
+
 before(async () => {
   root = await mkdtemp(join(tmpdir(), 'dsm-wsenv-'))
   process.env.DSH_SESSIONS_MANAGER_TRASH_DIR = join(root, 'trash')
@@ -40,6 +49,7 @@ before(async () => {
   routes = new Map()
   domainState = { archivedSessionIds: [] }
   mainDirectoryCalls = 0
+  for (const workspace of Object.values(WORKSPACES)) attachWorkspaceMethods(workspace, SHARED_DIR)
   const headerById = new Map(HEADERS.map((h) => [h.id, h]))
   const sessions = {
     get: (id) => (headerById.has(id) ? { id, header: headerById.get(id), events: [] } : undefined),
@@ -55,12 +65,20 @@ before(async () => {
       unarchiveSession: async (sid) => { domainState.archivedSessionIds = domainState.archivedSessionIds.filter((x) => x !== sid) },
       // 0.4 的归属查询：只认记账，不看 cwd。
       resolveBySession: (sid) => WORKSPACES[OWNERSHIP[sid]],
+      get: (id) => WORKSPACES[id],
+      create: async (path) => {
+        const workspace = attachWorkspaceMethods({
+          id: 'ws-created', title: '新建工作区', defaultEnvironmentId: 'env-created',
+        }, path)
+        WORKSPACES[workspace.id] = workspace
+        return workspace
+      },
       // 0.4 的路径来源：实体字段没了，只能问 environments。
       environments: {
         mainDirectory: (envId) => {
           mainDirectoryCalls += 1
           const hit = Object.values(WORKSPACES).find((w) => w.defaultEnvironmentId === envId)
-          return hit ? SHARED_DIR : null
+          return hit ? hit.directory : null
         },
       },
     },
@@ -137,4 +155,33 @@ test('0.4 工作区列表的 path 走 environments.mainDirectory', async () => {
     assert.ok(it.workspaceId)
   }
   assert.ok(mainDirectoryCalls > 0, '应当真的问了 environments')
+})
+
+test('0.4 targetPath 移动会创建并归属新工作区，不再误丢路径参数', async () => {
+  const targetPath = join(root, 'new-workspace')
+  const r = await call('/archived-sessions/move', { sessionId: 's-orphan', targetPath })
+  assert.equal(r.status, 200, r.body.error)
+  assert.equal(r.body.moved, true)
+  assert.equal(r.body.workspaceId, 'ws-created')
+  assert.equal(OWNERSHIP['s-orphan'], 'ws-created')
+
+  const orphan = (await listSessions()).find((it) => it.sessionId === 's-orphan')
+  assert.equal(orphan.workspaceId, 'ws-created')
+  assert.equal(orphan.workspaceTitle, '新建工作区')
+  const workspaces = await call('/archived-sessions/workspaces')
+  const created = workspaces.body.items.find((it) => it.workspaceId === 'ws-created')
+  assert.ok(created)
+  assert.ok(created.path.endsWith('new-workspace'))
+})
+
+test('0.4 按 workspace id 移动会先脱离旧归属再接入新归属', async () => {
+  const r = await call('/archived-sessions/move', { sessionId: 's-owned', targetWorkspaceId: 'ws-b' })
+  assert.equal(r.status, 200, r.body.error)
+  assert.equal(r.body.moved, true)
+  assert.equal(r.body.workspaceId, 'ws-b')
+  assert.equal(OWNERSHIP['s-owned'], 'ws-b')
+
+  const again = await call('/archived-sessions/move', { sessionId: 's-owned', targetWorkspaceId: 'ws-b' })
+  assert.equal(again.status, 200)
+  assert.equal(again.body.already, true)
 })

@@ -110,6 +110,13 @@ export function sessionForNodes(nodes, knownSessions) {
   return null
 }
 
+// pointerdown 的即时刷新只服务「权威 Map 里还没有的新会话」。
+// 已知会话无需重复拉全表；工作区标题（item=null）更不能触发全量刷新。
+export function shouldRefreshSessionForDrag(item, knownSessions) {
+  if (!item || item.sessionId == null) return false
+  return !(knownSessions && typeof knownSessions.has === 'function' && knownSessions.has(String(item.sessionId)))
+}
+
 // 从 fiber node 数组识别可见的工作区标题行（可放置目标）。
 // 会话行的 fiber 链也会带出父工作区节点，调用方须先用 sessionForNodes 拦截。
 export function workspaceForNodes(nodes) {

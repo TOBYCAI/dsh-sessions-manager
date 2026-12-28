@@ -382,9 +382,22 @@ try {
             const global0 = c.storageDomain.get('workspace').global.get()
             check('domain: global carries archivedSessionIds (schema 校验通过)',
               Array.isArray(global0.archivedSessionIds), Object.keys(global0))
+            // 0.4 工作区以 id + defaultEnvironmentId 为身份，path 由 environments 派生；
+            // 旧运行时仍直接暴露 path。两种形态都验证真实实体，不拿旧字段硬套。
+            const registryList = registry.list()
+            const registryOwner = typeof registry.resolveBySession === 'function' ? registry.resolveBySession(sidA) : null
+            const registryPaths = []
+            for (const entity of registryList) {
+              const derived = entity.path !== undefined ? entity.path
+                : (registry.environments && typeof registry.environments.mainDirectory === 'function'
+                  ? await registry.environments.mainDirectory(entity.defaultEnvironmentId) : undefined)
+              registryPaths.push(derived)
+            }
+            const idOwnership = typeof registry.resolveBySession === 'function'
+              && !!(registry.environments && typeof registry.environments.mainDirectory === 'function')
             check('registry: real entities built from the durable order',
-              registry.list().length >= 1 && registry.list().some((e) => e.path === wsA),
-              registry.list().map((e) => e.path))
+              registryList.length >= 1 && (!!registryOwner || registryPaths.includes(wsA)),
+              { paths: registryPaths, ownedById: !!registryOwner })
 
             // 挂载被测插件（真栈）：webServer / storageDomain / workspaceRegistry
             // / sessionQuery 全部来自真实服务。
@@ -532,15 +545,25 @@ try {
             check('route /move (real registry): session relocates to the target workspace',
               moved.status === 200 && (moved.body.moved === true || moved.body.already === true), moved.body)
             const movedStat = await sp.stat(sidA)
-            check('route /move (real registry): official stat carries the new cwd',
-              !!movedStat && movedStat.header.cwd === wsB, movedStat && movedStat.header.cwd)
-            // P3-B 自 stub 段并入：移动后事件逐字节保真 + registry 重定向。
             const { createPersistenceAdapter } = await import('../src/compat/persistence.js')
             const domAdapter = createPersistenceAdapter(c.sessionPersistence)
             const movedReread = await domAdapter.readSession(sidA, 0)
             check('route /move (real registry): events preserved byte-identically', movedReread.events.length === 3, movedReread.events.length)
-            check('route /move (real registry): registry sessionPaths redirected',
-              c.workspaceRegistry.sessionPaths.get(sidA) === wsB, c.workspaceRegistry.sessionPaths.get(sidA))
+            if (idOwnership) {
+              // 0.4 移动的是 registry 归属；持久化 header.cwd 有意保持不变。
+              check('route /move (0.4): physical cwd stays immutable',
+                !!movedStat && movedStat.header.cwd === wsA, movedStat && movedStat.header.cwd)
+              const movedOwner = registry.resolveBySession(sidA)
+              const movedPath = movedOwner && await registry.environments.mainDirectory(movedOwner.defaultEnvironmentId)
+              check('route /move (0.4): workspace id ownership redirected',
+                !!movedOwner && movedPath === wsB && String(movedOwner.id) === String(moved.body.workspaceId),
+                { workspaceId: movedOwner && movedOwner.id, path: movedPath })
+            } else {
+              check('route /move (legacy): official stat carries the new cwd',
+                !!movedStat && movedStat.header.cwd === wsB, movedStat && movedStat.header.cwd)
+              check('route /move (legacy): registry sessionPaths redirected',
+                c.workspaceRegistry.sessionPaths.get(sidA) === wsB, c.workspaceRegistry.sessionPaths.get(sidA))
+            }
           } catch (e) {
             smokeError = e
           } finally {

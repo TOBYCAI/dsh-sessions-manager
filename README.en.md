@@ -83,7 +83,7 @@ You can drag any session row directly onto a target workspace header in the side
 DSH's native sidebar hides subagent and side-conversation rows by design. Using official header metadata (`origin: 'subagent' | 'side'`, `parentSession`, `delegationDepth`), the plugin surfaces this hierarchy in place:
 
 - **Bound-child folding**: Selecting or hovering a parent session reveals a `▸ N` badge (`N` = subagent + side-conversation count). Clicking expands indented child rows underneath; clicking a child opens it via DSH's official API. Deleting a child updates the count automatically. Inline tags only appear on hover or keyboard focus, so the row stays as plain as a native session at rest.
-- **Side conversations (0.3+)**: Side conversations forked from a source session fold beneath it with a `⑂ 旁支` badge on the child row; delete/restore cascades with the parent. Rewind sessions (`origin: 'rewind'`) are treated as ordinary sessions per upstream semantics and never folded.
+- **Side conversations (0.3.0+)**: Side conversations forked from a source session fold beneath it with a `⑂ 旁支` badge on the child row; delete/restore cascades with the parent. Rewind sessions (`origin: 'rewind'`) are treated as ordinary sessions per upstream semantics and never folded.
 - **Fork badges**: Forked sessions display a green `⑂ 分支` badge; hover to inspect the source session.
 - **Cold-start title loading**: On `0.2.2+`, titles are read from the host's persisted projection cache (header-only, zero log I/O). Cache misses are warmed in batches in the background using skeleton placeholders until resolved. Genuinely untitled sessions display as `未命名 · <short id>`, with the full ID shown on hover.
 
@@ -221,7 +221,7 @@ Because newly created sessions always write header and lifecycle metadata frames
 
 - A session is marked empty only if it contains no substantive content events beyond the header.
 - **Plugin-injected context is ignored**: `agent/inbox/spliced` events that only insert `plugin:*` sources or `form: 'instructions'` messages (without removing messages) still count as empty. Genuine user messages or unrecognized payloads count as non-empty.
-- **Conservative by design**: Any session that fails decoding is treated as non-empty to prevent accidental data loss.
+- **Conservative by design**: Any session that fails decoding is treated as non-empty. Empty-session inspection, details, export, and physical migration verify JSONL/zstd integrity, so even a silent partial read fails explicitly instead of producing a false empty verdict or truncated export.
 - Evaluation runs in a background queue and persists results by file fingerprint across restarts without blocking sidebar rendering. In the sidebar, empty rows are hidden—except for the **currently active session**, which always remains visible.
 
 ---
@@ -230,7 +230,7 @@ Because newly created sessions always write header and lifecycle metadata frames
 
 - **Open sessions require a restart to move**: Upstream write locks are held until process exit, so active sessions must wait in the move queue.
 - **Runtime rollbacks can break newer logs**: DSH log migrations are one-way and keep older files alongside newer generations (the plugin reads the highest generation on disk). Back up `~/.dsh/sessions` before downgrading DSH.
-- **Corrupted logs cannot be repaired**: Unknown events or damaged logs surface upstream errors verbatim; the plugin does not attempt repairs.
+- **Corrupted logs cannot be repaired**: Unknown events or damaged logs produce explicit errors and are protected from empty-session classification; the plugin does not attempt repairs.
 - **Stars, tags, and presets are machine-local**: Stored in your local DSH data directory and not synced across devices.
 
 ---
@@ -248,7 +248,7 @@ Supports **DSH `0.2.0` and later** (verified through `0.4.0-rc.1`), with client 
 
 > On unverified future runtimes, the plugin probes capabilities via `/archived-sessions/capabilities` and safely disables any operation whose underlying storage contracts cannot be verified.
 >
-> `0.1.x` is no longer supported. Side conversations are new in DSH 0.3: forked from a source session and bound to its lifecycle. The plugin gives them a dedicated badge, folding, cascade delete/restore, and lineage detail; rewind sessions are listed as ordinary sessions per upstream semantics and are never misclassified as branches or subagents. Hovering the version badge in the panel header reveals the active projection read face (`0.2` / `0.3`) for quick runtime-generation verification.
+> `0.1.x` is no longer supported. Side conversations are new in DSH 0.3.0: forked from a source session and bound to its lifecycle. The plugin gives them a dedicated badge, folding, cascade delete/restore, and lineage detail; rewind sessions are listed as ordinary sessions per upstream semantics and are never misclassified as branches or subagents. Hovering the version badge in the panel header reveals the active projection read face (`0.2` / `0.3`) for quick runtime-generation verification.
 
 ---
 

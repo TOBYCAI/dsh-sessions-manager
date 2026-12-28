@@ -1,7 +1,7 @@
 {
   "name": "dsh-sessions-manager",
-  "description": "DSH 会话管理插件：设置面板与侧栏 ⋯ 菜单两个入口，删除进回收站、跨工作区移动、子代理与旁支血缘、空白会话清理，附磁盘占用与会话详情。支持 DSH 0.2 及以上，已核验覆盖至 0.4.0-rc.1（React 18/19）。Session manager for DeepSeek Harness: trash, move, lineage. Supports DSH 0.2+, verified through 0.4.0-rc.1.",
-  "version": "3.10.1",
+  "description": "DSH 会话管理插件：设置面板与侧栏 ⋯ 菜单两个入口，删除进回收站、跨工作区移动、子代理与旁支血缘、空白会话清理，附磁盘占用与会话详情。支持 DSH 0.2.0 及以上，已核验覆盖至 0.4.0-rc.1（React 18/19）。Session manager for DeepSeek Harness: trash, move, lineage. Supports DSH 0.2.0+, verified through 0.4.0-rc.1.",
+  "version": "3.10.2",
   "type": "module",
   "main": "lib/index.js",
   "exports": {

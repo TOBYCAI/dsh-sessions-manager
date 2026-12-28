@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createPersistenceAdapter, normalizePersistenceList } from '../src/compat/persistence.js'
 import { deriveSessionDir } from '../src/handle-era-paths.js'
+import { buildSessionLog } from '../src/zstd-frame.js'
 
 test('normalizes legacy headers and handle-era snapshots', () => {
   const legacy = { id: 'old', cwd: '/old' }
@@ -250,6 +251,103 @@ test('an unknown read shape fails loudly instead of looking empty', async () => 
     },
   })
   await assert.rejects(adapter.readSession('s1', 0), (e) => e.code === 'DSM_READ_SHAPE_UNKNOWN')
+})
+
+test('zero-event inspection accepts a structurally valid empty JSONL log', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsm-empty-valid-'))
+  try {
+    const header = { id: 'empty', cwd: '/tmp/ws-empty', version: 4 }
+    const dir = deriveSessionDir(root, header.cwd, header.id)
+    const path = join(dir, 'session.v4.jsonl')
+    await mkdir(dir, { recursive: true })
+    await writeFile(path, JSON.stringify({ type: 'session', ...header }) + '\n')
+    let closed = 0
+    const adapter = createPersistenceAdapter({
+      root, locate: () => ({ path }), async list() { return [] },
+      async open() { return { header, async read() { return { events: [] } }, async close() { closed++ } } },
+    })
+    const summary = await adapter.inspectSession('empty')
+    assert.equal(summary.eventCount, 0)
+    assert.equal(closed, 1)
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+test('zero-event inspection accepts valid compressed records without inferring corruption', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsm-empty-zstd-valid-'))
+  try {
+    const header = { id: 'zero-valid', cwd: '/tmp/ws-empty', version: 4 }
+    const dir = deriveSessionDir(root, header.cwd, header.id)
+    const path = join(dir, 'session.v4.jsonl.zstd')
+    await mkdir(dir, { recursive: true })
+    await writeFile(path, buildSessionLog({ type: 'session', ...header }, [{ seq: 0, type: 'internal/event' }]))
+    const adapter = createPersistenceAdapter({
+      root, locate: () => ({ path }), async list() { return [] },
+      async open() { return { header, async read() { return { events: [] } }, async close() {} } },
+    })
+    assert.equal((await adapter.inspectSession('zero-valid')).eventCount, 0)
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+test('zero-event inspection rejects a torn zstd tail instead of classifying it as empty', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsm-empty-torn-'))
+  try {
+    const header = { id: 'torn', cwd: '/tmp/ws-torn', version: 4 }
+    const dir = deriveSessionDir(root, header.cwd, header.id)
+    const path = join(dir, 'session.v4.jsonl.zstd')
+    await mkdir(dir, { recursive: true })
+    const raw = buildSessionLog({ type: 'session', ...header }, [{ seq: 0, type: 'user/message', data: {} }])
+    await writeFile(path, raw.subarray(0, raw.length - 5))
+    let closed = 0
+    const adapter = createPersistenceAdapter({
+      root, locate: () => ({ path }), async list() { return [] },
+      async open() { return { header, async read() { return { events: [] } }, async close() { closed++ } } },
+    })
+    await assert.rejects(adapter.inspectSession('torn'), (e) => e.code === 'DSM_SESSION_LOG_CORRUPT')
+    assert.equal(closed, 1, 'integrity failure still closes the official handle exactly once')
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+test('verifyIntegrity rejects a valid-prefix read with a torn final frame', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsm-partial-torn-'))
+  try {
+    const header = { id: 'partial', cwd: '/tmp/ws-torn', version: 4 }
+    const dir = deriveSessionDir(root, header.cwd, header.id)
+    const path = join(dir, 'session.v4.jsonl.zstd')
+    await mkdir(dir, { recursive: true })
+    const raw = buildSessionLog({ type: 'session', ...header }, [{ seq: 0, type: 'session/title', data: {} }])
+    await writeFile(path, raw.subarray(0, raw.length - 5))
+    const adapter = createPersistenceAdapter({
+      root, locate: () => ({ path }), async list() { return [] },
+      async open() {
+        return {
+          header,
+          async read(offset) { return offset === 0 ? [{ type: 'session/title' }] : [] },
+          async close() {},
+        }
+      },
+    })
+    assert.equal((await adapter.inspectSession('partial')).eventCount, 1, '默认普通读取不做额外全量校验')
+    await assert.rejects(
+      adapter.inspectSession('partial', { verifyIntegrity: true }),
+      (e) => e.code === 'DSM_SESSION_LOG_CORRUPT',
+      '空白精判/详情/导出/迁移必须拒绝静默的部分日志',
+    )
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+test('non-empty reads do not pay for physical integrity checks', async () => {
+  const adapter = createPersistenceAdapter({
+    async list() { return [] },
+    locate() { throw new Error('non-empty read must not locate the physical log') },
+    async open() {
+      return {
+        header: { id: 'fast' },
+        async read(offset) { return offset === 0 ? [{ seq: 0 }] : [] },
+        async close() {},
+      }
+    },
+  })
+  assert.equal((await adapter.inspectSession('fast', { chunkSize: 1 })).eventCount, 1)
 })
 
 // ---- locateVerified：官方 locate 不可信时必须落到磁盘纠偏 --------------------

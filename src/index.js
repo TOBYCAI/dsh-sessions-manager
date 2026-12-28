@@ -1338,7 +1338,7 @@ export function apply(ctx) {
     // 需要把日志目录搬到目标工作区。这里只转移归属，省掉「搬文件 + 改 frame0
     // + 重建索引」那条容易在锁与世代上出错的链路（issue #37）。
     if (capabilities.workspaceOwnership === 'id') {
-      const target = await moveTargetWorkspace(null, targetWorkspaceId)
+      const target = await moveTargetWorkspace(targetPath, targetWorkspaceId)
       const owner = typeof w.resolveBySession === 'function' ? w.resolveBySession(sid) : undefined
       if (owner && owner.id === target.entity.id) {
         return { ok: true, already: true, workspaceId: target.entity.id, workspaceTitle: target.entity.title }
@@ -1364,7 +1364,7 @@ export function apply(ctx) {
     // dsh-session-persistence-jsonl 提供），没有 open 就退回「只看活跃会话」的
     // 旧判定，不要让探测本身变成新的失败点。
     if (sp && typeof sp.open === 'function') await ensureNoActiveWriter(sp, sid)
-    const r = await persistence.readSession(sid, 0)
+    const r = await persistence.readSession(sid, 0, { verifyIntegrity: true })
     if (!r || !r.meta) throw new Error('无法读取该会话的日志')
     const meta = r.meta
     const events = r.events
@@ -1539,7 +1539,7 @@ export function apply(ctx) {
         try {
           await sp.create(newHeader)
           await sp.append(sid, events)
-          const check = await persistence.readSession(sid, 0)
+          const check = await persistence.readSession(sid, 0, { verifyIntegrity: true })
           if (!check || !check.meta || check.meta.cwd !== canonical) {
             throw new Error('移动后校验失败：会话工作目录未正确更新')
           }
@@ -2106,7 +2106,7 @@ export function apply(ctx) {
     // 血缘分类（issue #6 + T1/3.7.0 + 3.8.1）：结构分类（子代理 / fork 分支）来自
     // list snapshot 的 header，零解码。空白（empty）是**三态**：null=未知（等后台
     // refine 队列精判）、true/false=已判定（来自进程内缓存、empty-scan 持久层
-    // ——sz 指纹一致 + 14 天 TTL 内才可信——或官方投影的 blank 预筛）。
+    // ——jsonl1 指纹一致 + 14 天 TTL 内才可信——或官方投影的 blank 预筛）。
     // 请求路径零解码承诺由此成立：超过解码上限的日志「必有内容」按事实直接给 false；
     // legacy 无 sizeBytes 观测 → 永不候选、恒未知（与旧行为一致）。普通会话只在
     // 真判空时建条目，「误隐藏」在结构上不可能来自体积法（该路径已整体退役）。
@@ -2133,7 +2133,11 @@ export function apply(ctx) {
           verdict = !!mem.empty
         } else {
           const rec = emptyStore && emptyStore[id]
-          if (rec && rec.fingerprint === `sz:${size}` && nowTs - (rec.updatedAt || 0) <= EMPTY_VERDICT_TTL_MS) {
+          // jsonl1 代表已覆盖「0 事件物理完整性保护」。旧 sz 的非空结论仍可信；
+          // 旧 sz 的空白结论可能来自被官方静默读成 events:[] 的损坏日志，只重验这一类。
+          const currentVerdict = rec && rec.fingerprint === `jsonl1:${size}`
+          const legacyNonempty = rec && rec.fingerprint === `sz:${size}` && rec.empty !== 1
+          if (rec && (currentVerdict || legacyNonempty) && nowTs - (rec.updatedAt || 0) <= EMPTY_VERDICT_TTL_MS) {
             verdict = rec.empty === 1
             emptyScanCache.set(id, { sizeBytes: size, empty: verdict })
           }
@@ -2235,7 +2239,7 @@ export function apply(ctx) {
             // 有内容。`agent/inbox/spliced` 需要看插入项来源，这里只留判定所需的
             // 最小信息（source 对象 + removedCount），绝不把消息正文带进内存。
             const events = []
-            await persistence.inspectSession(id, { onEvents: (b) => {
+            await persistence.inspectSession(id, { verifyIntegrity: true, onEvents: (b) => {
               for (const ev of b || []) {
                 if (events.length >= 64) break
                 if (!ev) { events.push(undefined); continue }
@@ -2256,7 +2260,7 @@ export function apply(ctx) {
             } })
             const isEmpty = isEmptyEventTypes(events)
             emptyScanCache.set(id, { sizeBytes: desc.sizeBytes, empty: isEmpty })
-            persistBatch[id] = { empty: isEmpty ? 1 : 0, fingerprint: `sz:${desc.sizeBytes}`, updatedAt: Date.now() }
+            persistBatch[id] = { empty: isEmpty ? 1 : 0, fingerprint: `jsonl1:${desc.sizeBytes}`, updatedAt: Date.now() }
           } catch (e) {
             // 失败兜底：非空（止 churn），但只进内存，不落盘。
             emptyScanCache.set(id, { sizeBytes: desc.sizeBytes, empty: false })
@@ -2338,7 +2342,7 @@ export function apply(ctx) {
       meta = (live && live.header) || null
       try { (Array.isArray(live.events) ? [...live.events] : []).forEach(absorb) } catch (e) { /* empty */ }
     } else {
-      const summary = await persistence.inspectSession(sid, { signal, onEvents: (batch) => { for (const ev of batch) absorb(ev) } })
+      const summary = await persistence.inspectSession(sid, { signal, verifyIntegrity: true, onEvents: (batch) => { for (const ev of batch) absorb(ev) } })
       if (!summary || !summary.meta) throw new Error('找不到该会话的记录（会话不存在）')
       meta = summary.meta
     }
@@ -3012,6 +3016,7 @@ export function apply(ctx) {
             const builder = createSessionMarkdownBuilder({ id: sid })
             const summary = await persistence.inspectSession(sid, {
               signal: ac.signal,
+              verifyIntegrity: true,
               onEvents: (batch) => builder.addEvents(batch),
             })
             if (!summary || !summary.meta) {

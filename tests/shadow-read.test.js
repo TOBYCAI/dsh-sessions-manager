@@ -16,7 +16,8 @@ import {
 const NOW = 1_800_000_000_000
 
 function fulfilled(id, title) {
-  return { status: 'fulfilled', value: { session: { id }, title } }
+  // 与 0.4 官方 readTitleSnapshots 对齐：value.title 是快照对象，不是字符串。
+  return { status: 'fulfilled', value: { session: { id }, title: title == null ? title : { title } } }
 }
 
 function items(list) {
@@ -126,6 +127,22 @@ test('probe: 正常一轮写入对照结论并落盘', async () => {
   assert.equal(report.totals[VERDICT.EQUAL], 1)
   assert.equal(report.totals[VERDICT.DIFFER], 1)
   assert.equal(report.differing, 1)
+})
+
+test('probe: 同时兼容旧的字符串标题返回形态', async () => {
+  const lines = []
+  const probe = createShadowProbe({
+    enabled: true,
+    now: () => NOW,
+    writeLine: async (line) => { lines.push(line) },
+    query: () => ({
+      readTitleSnapshots: async (ids) => ids.map((id) => ({
+        status: 'fulfilled', value: { session: { id }, title: '旧形态标题' },
+      })),
+    }),
+  })
+  await probe.observe(items([['legacy', '旧形态标题']]))
+  assert.equal(JSON.parse(lines[0]).verdict, VERDICT.EQUAL)
 })
 
 test('probe: rejected 结果不参与统计，避免误判为无标题', async () => {

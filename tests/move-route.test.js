@@ -13,6 +13,7 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
 import { realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { buildSessionLog } from '../src/zstd-frame.js'
 
 let root
 let routes
@@ -55,7 +56,7 @@ before(async () => {
   const newSessionDir = join(root, projectKeyFor(newCwd), encodeSegmentFor(sid))
   await mkdir(sessionDir, { recursive: true })
   const logPath = join(sessionDir, 'session.v2.jsonl.zstd')
-  await writeFile(logPath, Buffer.from('zstd-frame-placeholder'))
+  await writeFile(logPath, buildSessionLog({ type: 'session', ...header }, events))
 
   // 第二个会话（issue #7 move-many）：同样挂在 oldCwd 下，供批量移动用。
   const sid2 = 'mv-2'
@@ -63,7 +64,7 @@ before(async () => {
   const sessionDir2 = join(root, projectKeyFor(oldCwd), encodeSegmentFor(sid2))
   const newSessionDir2 = join(root, projectKeyFor(newCwd), encodeSegmentFor(sid2))
   await mkdir(sessionDir2, { recursive: true })
-  await writeFile(join(sessionDir2, 'session.v2.jsonl.zstd'), Buffer.from('zstd-frame-placeholder'))
+  await writeFile(join(sessionDir2, 'session.v2.jsonl.zstd'), buildSessionLog({ type: 'session', ...header2 }, events))
 
   // 假后端的 list/stat/open 全部以「磁盘现状」为准：规范 generation 日志落在
   // 哪个工作区目录，会话就属于哪个 cwd——与真实 JSONL 后端行为一致。
@@ -104,7 +105,7 @@ before(async () => {
     async create(newHeader) {
       const dir = join(root, projectKeyFor(newHeader.cwd), encodeSegmentFor(newHeader.id))
       await mkdir(dir, { recursive: true })
-      await writeFile(join(dir, 'session.v2.jsonl.zstd'), Buffer.from('zstd-frame-placeholder'))
+      await writeFile(join(dir, 'session.v2.jsonl.zstd'), buildSessionLog({ type: 'session', ...newHeader }, events))
       return {
         async append(batch) { /* 假后端接受任意批次 */ },
         async flush() {},

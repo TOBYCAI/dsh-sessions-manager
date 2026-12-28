@@ -13,8 +13,10 @@
 //     is an opaque change token valid ONLY within one service instance and one
 //     session id (see src/session-meta-cache.js).
 
-import { stat } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
+import zlib from 'node:zlib'
 import { locateSessionArtifacts } from '../handle-era-paths.js'
+import { scanZstdFrames } from '../zstd-frame.js'
 
 const DEFAULT_CHUNK = 400
 
@@ -80,6 +82,21 @@ export function normalizePersistenceList(values) {
   return values.map(normalizePersistenceEntry).filter(Boolean)
 }
 
+function assertCompleteJsonl(text) {
+  if (!text) return
+  if (!text.endsWith('\n')) throw new Error('JSONL 末尾记录不完整')
+  for (const line of text.split('\n')) {
+    if (line.trim()) JSON.parse(line)
+  }
+}
+
+function emptyReadIntegrityError(id, cause) {
+  const error = new Error(`会话 ${id} 的日志损坏、缺失或无法完整读取，已停止按空会话处理`)
+  error.code = 'DSM_SESSION_LOG_CORRUPT'
+  error.cause = cause
+  return error
+}
+
 export function createPersistenceAdapter(service) {
   if (!service || typeof service.list !== 'function') throw new TypeError('sessionPersistence.list is required')
   // 支持底板：DSH 0.2。会话句柄是唯一受支持的读取契约，pre-0.1.3 的 readFrom
@@ -116,10 +133,36 @@ export function createPersistenceAdapter(service) {
     return normalizeReadResult(events)
   }
 
+  // 0.4 官方 restore 遇到截断帧可能静默返回 0 条或前几条事件，snapshot 又
+  // 不再给 eventCount。默认只在整篇为 0 时补物理完整性校验；空白精判、详情、
+  // 导出和物理迁移以 verifyIntegrity 显式要求全量校验。普通读取不付出额外 I/O。
+  async function assertReadIntegrity(id, handle) {
+    const header = handle && (handle.header || handle.meta)
+    if (!header) return
+    let located
+    try { located = await locateVerified(header) } catch (e) { return }
+    if (!located || typeof located.path !== 'string') return
+    try {
+      const raw = await readFile(located.path)
+      if (/\.zstd?$/i.test(located.path)) {
+        const { frames, tornStart } = scanZstdFrames(raw)
+        if (tornStart !== undefined || frames.length === 0) throw new Error('zstd 帧不完整')
+        // 帧边界完整不代表内容正确：校验 checksum/解压以及帧内 JSONL 尾记录。
+        for (const frame of frames) {
+          assertCompleteJsonl(zlib.zstdDecompressSync(raw.subarray(frame.start, frame.end)).toString('utf8'))
+        }
+      } else {
+        assertCompleteJsonl(raw.toString('utf8'))
+      }
+    } catch (cause) {
+      throw emptyReadIntegrityError(id, cause)
+    }
+  }
+
   // Sequential chunk driver shared by inspectSession / readSession. Opens the
   // handle itself so every code path (success, mid-chunk throw, abort) closes
   // it exactly once in `finally`.
-  async function readChunks(id, { offset = 0, chunkSize = DEFAULT_CHUNK, signal, onEvents }) {
+  async function readChunks(id, { offset = 0, chunkSize = DEFAULT_CHUNK, signal, onEvents, verifyIntegrity = false }) {
     if (!hasHandle) throw new Error('需要 DSH 0.2 或更高版本（会话句柄接口）')
     const handle = await service.open(id, 'read')
     if (!handle || typeof handle.read !== 'function' || typeof handle.close !== 'function') {
@@ -127,6 +170,7 @@ export function createPersistenceAdapter(service) {
       throw new Error('DSH 返回了无效的 SessionHandle')
     }
     let cursor = Number.isSafeInteger(offset) && offset >= 0 ? offset : 0
+    const startOffset = cursor
     let total = 0
     try {
       for (let round = 0; round < MAX_CHUNKS; round++) {
@@ -140,6 +184,7 @@ export function createPersistenceAdapter(service) {
     } finally {
       await closeQuietly(handle)
     }
+    if (verifyIntegrity || (startOffset === 0 && total === 0)) await assertReadIntegrity(id, handle)
     return {
       meta: handle.header || handle.meta || null,
       inheritedEventCount: Number.isSafeInteger(handle.inheritedEventCount) ? handle.inheritedEventCount : 0,
@@ -158,14 +203,14 @@ export function createPersistenceAdapter(service) {
       error.code = 'DSM_READ_ABORTED'
       throw error
     }
-    return readChunks(id, { offset: opts.offset || 0, chunkSize, signal: opts.signal, onEvents: opts.onEvents })
+    return readChunks(id, { offset: opts.offset || 0, chunkSize, signal: opts.signal, onEvents: opts.onEvents, verifyIntegrity: opts.verifyIntegrity === true })
   }
 
   // Complete read (convenience shape). Internally chunked; callers that stream
   // should prefer inspectSession so large logs never buffer whole.
-  async function readSession(id, offset = 0) {
+  async function readSession(id, offset = 0, opts = {}) {
     const events = []
-    const summary = await readChunks(id, { offset, onEvents: (batch) => { events.push(...batch) } })
+    const summary = await readChunks(id, { offset, onEvents: (batch) => { events.push(...batch) }, verifyIntegrity: opts.verifyIntegrity === true })
     return {
       meta: summary.meta,
       inheritedEventCount: summary.inheritedEventCount,
